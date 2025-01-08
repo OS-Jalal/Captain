@@ -3,6 +3,7 @@ node_modules/
 curriculumData.json
 seedCurriculum.js
 .env
+package-lock.json
 =======
 # Logs
 logs
