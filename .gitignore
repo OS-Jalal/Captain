@@ -1,3 +1,9 @@
+<<<<<<< HEAD
+node_modules/
+curriculumData.json
+seedCurriculum.js
+.env
+=======
 # Logs
 logs
 *.log
@@ -128,3 +134,4 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+>>>>>>> d699de79908a909e342616a40d7000627960710c
