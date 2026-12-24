@@ -153,10 +153,11 @@ export function createServer(origin: string, proxy = 0, limits = { login: 10, ad
   routes.forEach(register => register(route));
   app.use('/api', () => fail('NOT_FOUND', 404));
   app.use(express.static(fileURLToPath(new URL('../../web/dist/', import.meta.url))));
-  const errors: ErrorRequestHandler = (e, _req, res, _next) => {
+  const errors: ErrorRequestHandler = (e, req, res, _next) => {
     const error = e instanceof Failure ? e : e.code === 11000 ? new Failure(e.keyPattern?.username ? 'USERNAME_TAKEN' : 'CONFLICT', 409) :
       e.type === 'entity.too.large' ? new Failure('TOO_LARGE', 413) : e.status >= 400 && e.status < 500 ? new Failure('INVALID', 400) :
         e.name === 'VersionError' ? new Failure('STATE', 409) : new Failure('INTERNAL', 500);
+    if (error.code === 'INTERNAL') console.error(JSON.stringify({ rid: res.getHeader('X-Request-Id'), method: req.method, route: req.route?.path ?? null, error: e instanceof Error ? e.stack : String(e) }));
     const { code, message, fields } = error;
     res.status(error.status).json({ code, message, fields });
   };

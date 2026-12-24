@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {demo, call, draftsClear, useQuery, type Page, type Row} from '../api'
 import {Action, Form, Copy} from '../ui'
+import {setTheme} from '../theme'
 import {fa, MAJOR_NAMES, ROLE_NAMES, shortDate, clock, toLatin} from '../format'
 import {grades, majors} from '@captain/shared'
 
@@ -23,7 +24,7 @@ function Code({set}:{set:(s:string)=>void}) {
         }
       }}>بررسی کد
     </Action>
-    {name && <strong>مشاور شما {name}</strong>}
+    {name && <p role="status"><strong>مشاور شما {name}</strong></p>}
   </>
 }
 const password = <label>رمز جدید
@@ -37,6 +38,7 @@ export default function Account({me}:Page) {
   const pending = me?.status === 'pending', declined = me?.status === 'declined'
   if (!me) return <section className="narrow">
     <h1>{role?'ثبت‌نام':'ورود به کاپیتان'}</h1>
+    <p>مشاور برنامهٔ هفته رو می‌چینه، دانش‌آموز حباب‌ها رو پر می‌کنه.</p>
     <div className="line">
       {['', 'student', 'consultant'].map(r => <button aria-pressed={role === r} key={r} onClick={() => {
           set(r);
@@ -80,7 +82,7 @@ export default function Account({me}:Page) {
       {declined && <><Code set={confirmCode}/><Action disabled={!code} run={() => call('/request', {code})}>ارسال درخواست</Action></>}
     </>}
     {!me.forced && <label>نور برگه
-      <select defaultValue={document.documentElement.dataset.theme || ''} onChange={e => document.documentElement.dataset.theme = e.target.value}>
+      <select defaultValue={document.documentElement.dataset.theme || ''} onChange={e => setTheme(e.target.value)}>
         <option value="">همراه دستگاه</option>
         <option value="day">روز</option>
         <option value="night">شب</option>

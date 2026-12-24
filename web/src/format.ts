@@ -14,6 +14,9 @@ export const toNumber = (text: string) => Number(toLatin(text).replace(/\D/g, ''
 
 export const toLatin = (text: string) => text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
 
+/** Shows the digits of a stored title in Persian. */
+export const faDigits = (text = '') => text.replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[+d]);
+
 export function minutes(total: number) {
   const h = Math.floor(total / 60);
   const m = total %   60;

@@ -130,10 +130,11 @@ export default function Consultant(p:Page) {
     </div>
     {!rows?<Loading/>:<div className="planner">
       <section aria-label="روزهای هفته" className="picker">
-        {daysOf(from).map(d => {
+        {daysOf(from).map((d, i) => {
           const list = rows.filter(t => t.date === d)
-          return <button key={d} aria-pressed={day === d} onClick={() => choose(d)}>
+          return <button key={d} aria-label={longDay(d)} aria-pressed={day === d} onClick={() => choose(d)}>
             <span>{longDay(d)}<small>{minutes(list.reduce((n, t) => n + t.minutes, 0))}</small></span>
+            <b>{'شیدسچپج'[i]}<br/>{shortDate(d).split(' ')[0]}</b>
             <span>{list.map(t => <Bubble key={t._id} full={t.done}/>)}</span>
           </button>
         })}

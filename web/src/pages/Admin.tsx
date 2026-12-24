@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {roles, statuses, levels} from '@captain/shared'
 import {call, useQuery, type Page, type Row} from '../api'
 import {Form, Action, Copy, Loading} from '../ui'
-import {fa, ROLE_NAMES, shortDate, clock} from '../format'
+import {fa, faDigits, ROLE_NAMES, shortDate, clock} from '../format'
 const words:Row = {
   ...ROLE_NAMES,
   rename: 'تغییر نام',
@@ -40,7 +40,7 @@ function Tree({items}:Page) {
     <button onClick={() => set('')}>همهٔ شاخه‌ها</button>
     {current && <>
       <button onClick={() => set(current.parent || '')}>یک سطح بالاتر</button>
-      <h2>{current.title}</h2>
+      <h2>{faDigits(current.title)}</h2>
       {usage && <p>{fa(usage.children)} زیرشاخه، {fa(usage.tasks)} کار و {fa(usage.tests)} آزمون</p>}
       <Action run={() => call('/curriculum/' + id, {archived: !current.archived}, 'PATCH')}>
         {current.archived?'بازگردانی':'بایگانی'}
@@ -50,7 +50,7 @@ function Tree({items}:Page) {
         <button>تغییر عنوان</button>
       </Form>
     </>}
-    {items.filter(i => (i.parent || '') === id).map(i => <button className="row" key={i._id} onClick={() => set(i._id)}>{i.title}{i.archived && ' · بایگانی'}</button>)}
+    {items.filter(i => (i.parent || '') === id).map(i => <button className="row" key={i._id} onClick={() => set(i._id)}>{faDigits(i.title)}{i.archived && ' · بایگانی'}</button>)}
     {level && <Form save={async(v, f) => {
         await call('/curriculum', {...v, level, parent: id || undefined});
         f.reset()

@@ -227,7 +227,7 @@ export default function Tests(p:Page) {
     {data.state === 'submitted'?<Review {...props}/>:coach?data.state === 'draft'?<Edit {...props}/>:<Action run={() => call(url + '/withdraw', {})}>برگرداندن به پیش‌نویس</Action>:data.startedAt?<Take {...props}/>:<>
       <p>
         {fa(data.questionCount)} سؤال · {data.limit?fa(data.limit) + ' دقیقه':'بدون محدودیت زمان'}
-        {data.due && 'تا ' + shortDate(data.due)}
+        {data.due && ' · تا ' + shortDate(data.due)}
       </p>
       <Action primary run={() => call(url + '/start', {})}>شروع آزمون</Action>
     </>}
