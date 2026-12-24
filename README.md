@@ -1,471 +1,96 @@
-در ادامه، فایل راهنمایی (README) ارائه می‌شود که شامل تمامی Endpointهای مورد نیاز برای توسعهٔ فرانت‌اند است. این مستند راهنما به‌صورت مفصل، آدرس‌ها (Routes)، متدهای (Methods) مورد استفاده، بدنهٔ درخواست (Request Body)، پارامترها و اطلاعاتی که در پاسخ (Response) بازگردانده می‌شود را بیان می‌کند. با استفاده از این راهنما، تیم فرانت‌اند یا هر شخصی که قصد یکپارچه‌سازی رابط کاربری با بک‌اند را دارد، می‌تواند به‌راحتی APIها را فراخوانی کرده و داده‌ها را در وبسایت یا اپلیکیشن نمایش دهد.
-
-> **توجه**: در این مستند کدهای داخلی بک‌اند نمایش داده نشده است؛ تنها Endpointها، ورودی‌ها و خروجی‌های اصلی تشریح شده‌اند.
-
----
-
-# **README: راهنمای کامل APIهای سیستم آموزشی**
-
-## **فهرست مطالب**
-1. [مقدمه](#مقدمه)  
-2. [راهنمای مقدماتی](#راهنمای-مقدماتی)  
-3. [مسیرهای احراز هویت (Auth)](#مسیرهای-احراز-هویت-auth)  
-4. [مدیریت کاربران (Users)](#مدیریت-کاربران-users)  
-5. [مدیریت دسته‌بندی‌ها (Categories)](#مدیریت-دسته‌بندیها-categories)  
-6. [مدیریت پایه‌ها (Grades)](#مدیریت-پایهها-grades)  
-7. [مدیریت کتاب‌ها (Books)](#مدیریت-کتابها-books)  
-8. [مدیریت فصل‌ها (Chapters)](#مدیریت-فصلها-chapters)  
-9. [مدیریت درس‌ها (Lessons)](#مدیریت-درسها-lessons)  
-10. [مدیریت ریزمباحث (Subtopics)](#مدیریت-ریزمباحث-subtopics)  
-11. [چت بین مشاور و دانش‌آموز (Chats)](#چت-بین-مشاور-و-دانشآموز-chats)  
-12. [برنامه‌ریزی هفتگی (Schedules)](#برنامهریزی-هفتگی-schedules)  
-13. [مدیریت آزمون‌ها (Tests)](#مدیریت-آزمونها-tests)  
-14. [مطالعهٔ روزانه (Daily Study)](#مطالعه-روزانه-daily-study)  
-15. [گزارش پیشرفت (Progress)](#گزارش-پیشرفت-progress)  
-16. [تغییر رمز عبور (Password)](#تغییر-رمز-عبور-password)  
-17. [سایر نکات مهم](#سایر-نکات-مهم)
-
----
-
-## **مقدمه**
-این پروژه یک بک‌اند کامل برای مدیریت یک پلتفرم آموزشی آنلاین است. با استفاده از این مستند می‌توانید درخواست‌های HTTP را از طریق فرانت‌اند به سرور ارسال کنید و دادهٔ مورد نیاز خود را دریافت نمایید.
-
-- **فریم‌ورک:** Node.js (Express.js)
-- **دیتابیس:** MongoDB
-- **احراز هویت:** JSON Web Token (JWT)
-- **رمزنگاری رمز عبور:** Bcrypt
-
-> **نکته:** تمام مسیرهایی (Endpoints) که نیاز به لاگین دارند، باید در هدر درخواست `Authorization: Bearer <JWT_TOKEN>` ارسال شود.
-
----
-
-## **راهنمای مقدماتی**
-
-1. **آدرس سرور (Base URL)**:  
-   - در حالت لوکال ممکن است: `http://localhost:3000`
-   - در محیط حقیقی (Production یا هاست آنلاین): طبق دامنه یا IP سرور شما خواهد بود.  
-   مثال: `https://your-backend-domain.com`
-
-2. **نحوهٔ احراز هویت در درخواست‌ها**:  
-   - پس از ثبت‌نام یا ورود موفق، یک توکن JWT بازمی‌گردد.  
-   - در تمامی درخواست‌های محافظت‌شده، باید این توکن در هدر ارسال شود:
-     ```
-     Authorization: Bearer <JWT_TOKEN>
-     ```
-
-3. **نقش‌های کاربری (role)**:
-   - `admin`: دسترسی به مدیریت کل سیستم (ایجاد/ویرایش دسته‌بندی، پایه، کتاب و...)  
-   - `consultant`: مشاور آموزشی (ساخت آزمون، برنامه‌ریزی هفتگی برای دانش‌آموزان خود، مشاهدهٔ آمار)  
-   - `student`: دانش‌آموز (شرکت در آزمون‌ها، مشاهدهٔ برنامهٔ شخصی، آپدیت مطالعهٔ روزانه)
-
----
-
-## **مسیرهای احراز هویت (Auth)**
-
-### 1. **ثبت‌نام مشاور**  
-- **Endpoint**: `POST /api/auth/register/consultant`  
-- **Body (JSON)** نمونه:
-  ```json
-  {
-    "name": "نام مشاور",
-    "username": "consultant_username",
-    "phone": "09120000000",
-    "gender": "male",              // یا "female"
-    "gradeNumber": 10,            // پایه: 10، 11 یا 12
-    "major": "Mathematics",       // "Mathematics", "Experimental", "Humanities"
-    "password": "YourPass123!"
-  }
-  ```
-- **ویژگی‌ها**:  
-  - به‌صورت خودکار یک **کد شش‌رقمی** (GenderInitial + GradeCode + MajorCode + Sequence) تولید می‌شود.  
-  - مشاور پس از ثبت‌نام، یک توکن JWT دریافت می‌کند.
-
-### 2. **ثبت‌نام دانش‌آموز**  
-- **Endpoint**: `POST /api/auth/register/student`
-- **Body (JSON)** نمونه:
-  ```json
-  {
-    "name": "نام دانش‌آموز",
-    "username": "student_username",
-    "phone": "09121111111",
-    "gender": "female",
-    "gradeNumber": 11,
-    "major": "Experimental",
-    "password": "StudentPass123!",
-    "branch": "کلاس الف",              // اختیاری
-    "consultant": "<ObjectId مشاور>"   // شناسه مشاور
-  }
-  ```
-- **توضیحات**:  
-  - پس از موفقیت، JSON حاوی توکن JWT برمی‌گردد.  
-  - کد شش‌رقمی مشابه مشاور اما با فیلدهای مخصوص دانش‌آموز تولید می‌گردد.
-
-### 3. **ورود (Login)**  
-- **Endpoint**: `POST /api/auth/login`
-- **Body (JSON)** نمونه:
-  ```json
-  {
-    "username": "student_username",
-    "password": "StudentPass123!"
-  }
-  ```
-- **پاسخ**:
-  - اگر موفق باشد، فیلد `token` به همراه اطلاعات کاربر ارسال می‌شود:
-    ```json
-    {
-      "_id": "<UserID>",
-      "name": "نام دانش‌آموز",
-      "username": "student_username",
-      "role": "student",
-      "token": "<JWT_TOKEN>"
-    }
-    ```
-
----
-
-## **مدیریت کاربران (Users)**
-
-### 1. **دریافت پروفایل کاربر جاری**
-- **Endpoint**: `GET /api/users/profile`
-- **Headers**:  
-  - `Authorization: Bearer <JWT_TOKEN>`
-- **پاسخ**: اطلاعات پروفایل کاربر بدون فیلد `password` بازمی‌گردد.
-
-### 2. **به‌روزرسانی پروفایل کاربر**
-- **Endpoint**: `PUT /api/users/profile`
-- **Headers**:  
-  - `Authorization: Bearer <JWT_TOKEN>`
-- **Body (JSON)** مثال:
-  ```json
-  {
-    "name": "اسم جدید کاربر",
-    "phone": "09123334444",
-    "password": "NewPass123!"      // اختیاری
-  }
-  ```
-- **پاسخ**: اطلاعات جدید کاربر بازمی‌گردد به همراه یک توکن جدید (اگر رمز عبور تغییر کرده باشد).
-
-> **نکته**: اگر نقش کاربر دانش‌آموز یا مشاور باشد، فیلدهای خاص آن نقش نیز ممکن است در آینده ویرایش شوند (مثلاً `branch` برای دانش‌آموز).
-
----
-
-## **مدیریت دسته‌بندی‌ها (Categories)**
-
-> **نیازمند نقش**: `admin`
-
-1. **ایجاد دسته‌بندی جدید**  
-   - **Endpoint**: `POST /api/categories`
-   - **Body (JSON)**:
-     ```json
-     { "name": "Experimental" }
-     ```
-2. **دریافت همه دسته‌بندی‌ها**  
-   - **Endpoint**: `GET /api/categories`
-
----
-
-## **مدیریت پایه‌ها (Grades)**
-
-> **نیازمند نقش**: `admin`
-
-1. **ایجاد پایه جدید**  
-   - **Endpoint**: `POST /api/grades`
-   - **Body (JSON)**:
-     ```json
-     {
-       "number": 10,                      // یا 11 یا 12
-       "categoryId": "<شناسه دسته‌بندی>"
-     }
-     ```
-2. **دریافت همه پایه‌ها**  
-   - **Endpoint**: `GET /api/grades`
-
----
-
-## **مدیریت کتاب‌ها (Books)**
-
-> **نیازمند نقش**: `admin` برای ایجاد کتاب
-
-1. **ایجاد کتاب**  
-   - **Endpoint**: `POST /api/books`
-   - **Body (JSON)**:
-     ```json
-     {
-       "title": "ریاضی (1)",
-       "gradeId": "<شناسه پایه>"
-     }
-     ```
-2. **دریافت کتاب‌ها**  
-   - **Endpoint**: `GET /api/books`
-   - **Query Params** (اختیاری):  
-     - `gradeId`: برای فیلتر کتاب‌های مربوط به پایه خاص
-   - **نمونه**: `/api/books?gradeId=...`
-
----
-
-## **مدیریت فصل‌ها (Chapters)**
-
-> **نیازمند نقش**: `admin`
-
-1. **ایجاد فصل**  
-   - **Endpoint**: `POST /api/chapters`
-   - **Body (JSON)**:
-     ```json
-     {
-       "title": "فصل ۱: مبانی هندسه",
-       "bookId": "<شناسه کتاب>"
-     }
-     ```
-2. **دریافت همه فصل‌ها**  
-   - **Endpoint**: `GET /api/chapters`
-   - **Query Params** (اختیاری):  
-     - `bookId`  
-   - **مثال**: `/api/chapters?bookId=...`
-
----
-
-## **مدیریت درس‌ها (Lessons)**
-
-> **نیازمند نقش**: `admin`
-
-1. **ایجاد درس**  
-   - **Endpoint**: `POST /api/lessons`
-   - **Body (JSON)**:
-     ```json
-     {
-       "title": "درس ۱: نقطه، خط و صفحه",
-       "chapterId": "<شناسه فصل>"
-     }
-     ```
-2. **دریافت همه درس‌ها**  
-   - **Endpoint**: `GET /api/lessons`
-   - **بدون پارامتر یا با فیلتر اختیاری** (بسته به پیاده‌سازی)
-
----
-
-## **مدیریت ریزمباحث (Subtopics)**
-
-> **نیازمند نقش**: `admin`
-
-1. **ایجاد ریزمبحث**  
-   - **Endpoint**: `POST /api/subtopics`
-   - **Body (JSON)**:
-     ```json
-     {
-       "title": "زیرمبحث: سینوس و کسینوس",
-       "lessonId": "<شناسه درس>"
-     }
-     ```
-2. **دریافت همه ریزمباحث**  
-   - **Endpoint**: `GET /api/subtopics`
-   - **Query Param** (اختیاری):  
-     - `lessonId`
-
----
-
-## **چت بین مشاور و دانش‌آموز (Chats)**
-
-> **نیازمند**: ورود مشاور یا دانش‌آموز
-
-1. **ایجاد یا دریافت یک چت بین دو کاربر**  
-   - **Endpoint**: `POST /api/chats`
-   - **Body (JSON)**:
-     ```json
-     {
-       "participantIds": ["<مشاور_id>", "<دانش‌آموز_id>"]
-     }
-     ```
-   - اگر چت قبلاً وجود داشته باشد، همان چت را برمی‌گرداند.
-
-2. **دریافت لیست چت‌های کاربر جاری**  
-   - **Endpoint**: `GET /api/chats`
-
-3. **ارسال پیام در یک چت**  
-   - **Endpoint**: `POST /api/chats/message`
-   - **Body (JSON)**:
-     ```json
-     {
-       "chatId": "<شناسه چت>",
-       "message": "متن پیام"
-     }
-     ```
-   - پیام در دیتابیس ذخیره می‌شود و در پاسخ، چت آپدیت‌شده را برمی‌گرداند.
-
-> **Real-time**: با Socket.io می‌توان پیام‌ها را به‌صورت بلادرنگ ارسال/دریافت کرد.
-
----
-
-## **برنامه‌ریزی هفتگی (Schedules)**
-
-### 1. **تعیین برنامه هفتگی (مشاور Only)**  
-- **Endpoint**: `POST /api/schedules`
-- **Body (JSON)** نمونه:
-  ```json
-  {
-    "studentId": "<شناسه دانش‌آموز>",
-    "schedules": [
-      {
-        "day": "Monday",
-        "tasks": [
-          {
-            "bookId": "<شناسه کتاب>",
-            "lessonId": "<شناسه درس>",
-            "time": 60,               // مدت (دقیقه)
-            "testCount": 10          // تعداد تست
-          }
-        ]
-      },
-      {
-        "day": "Tuesday",
-        "tasks": [
-          {
-            "bookId": "...",
-            "lessonId": "...",
-            "time": 45,
-            "testCount": 5
-          }
-        ]
-      }
-    ]
-  }
-  ```
-- مشاور می‌تواند برای هر روز چند تسک تعریف کند.
-
-### 2. **دریافت برنامه هفتگی یک دانش‌آموز**
-- **Endpoint**: `GET /api/schedules/:studentId`
-- **Headers**: `Authorization: Bearer <JWT_TOKEN>`
-  - مشاور باید مالک دانش‌آموز باشد یا خود دانش‌آموز درخواست کند.
-
-### 3. **آپدیت وضعیت هر تسک (دانش‌آموز Only)**  
-- **Endpoint**: `PUT /api/schedules/update-task`
-- **Body (JSON)** مثال:
-  ```json
-  {
-    "scheduleId": "<شناسه schedule>",
-    "taskId": "<شناسه task>",
-    "completed": true
-  }
-  ```
-- می‌توان بخش‌های دیگری همچون تعداد تست صحیح/غلط را نیز آپدیت کرد (بسته به پیاده‌سازی).
-
----
-
-## **مدیریت آزمون‌ها (Tests)**
-
-> **مشاور** می‌تواند آزمون بسازد، **دانش‌آموز** می‌تواند پاسخ دهد.
-
-1. **ایجاد آزمون (مشاور)**  
-   - **Endpoint**: `POST /api/tests`
-   - **Body (JSON)** نمونه:
-     ```json
-     {
-       "title": "آزمون فصل ۱ ریاضی",
-       "questions": [
-         {
-           "question": "متن سوال اول؟",
-           "options": ["گزینه ۱", "گزینه ۲", "گزینه ۳", "گزینه ۴"],
-           "correctAnswer": 2
-         },
-         {
-           "question": "متن سوال دوم؟",
-           "options": ["گزینه A", "گزینه B", "گزینه C", "گزینه D"],
-           "correctAnswer": 0
-         }
-       ],
-       "studentId": "<شناسه دانش‌آموز>"
-     }
-     ```
-   - **پاسخ**: مشخصات آزمون ایجادشده برمی‌گردد.
-
-2. **ارسال پاسخ‌های آزمون (دانش‌آموز)**  
-   - **Endpoint**: `POST /api/tests/submit`
-   - **Body (JSON)**:
-     ```json
-     {
-       "testId": "<شناسه آزمون>",
-       "answers": [1, 0]   // آرایه ای از ایندکس گزینه های دانش آموز
-     }
-     ```
-   - نتیجه محاسبه می‌شود و فیلد `result` (درصد پاسخ صحیح) در آزمون ثبت می‌شود.
-
-3. **دریافت آزمون‌های دانش‌آموز (مشاور)**  
-   - **Endpoint**: `GET /api/tests/student/:studentId`
-   - لیست همه آزمون‌های آن دانش‌آموز را برمی‌گرداند.
-
-4. **دریافت آزمون‌های خود کاربر (دانش‌آموز)**  
-   - **Endpoint**: `GET /api/tests/my-tests`
-
----
-
-## **مطالعه روزانه (Daily Study)**
-
-> **ویژه نقش**: `student`
-
-1. **دریافت اطلاعات مطالعهٔ روزانه**  
-   - **Endpoint**: `GET /api/daily-study`
-   - فیلد `dailyStudy` مربوط به دانش‌آموز جاری بازمی‌گردد.
-
-2. **به‌روزرسانی اطلاعات مطالعهٔ روزانه**  
-   - **Endpoint**: `PUT /api/daily-study`
-   - **Body (JSON)** مثال:
-     ```json
-     {
-       "date": "2025-01-10",
-       "completedBoxes": 3,
-       "totalBoxes": 4
-     }
-     ```
-   - اگر برای آن تاریخ قبلاً داده‌ای ثبت نشده باشد، ایجاد می‌شود؛ در غیر اینصورت به‌روزرسانی می‌گردد.
-
----
-
-## **گزارش پیشرفت (Progress)**
-
-### 1. **گزارش پیشرفت دانش‌آموز (مشاور Only)**  
-- **Endpoint**: `GET /api/progress/:studentId`
-  - **Headers**: `Authorization: Bearer <JWT_TOKEN>` (مشاور باید مالک آن دانش‌آموز باشد)
-- **پاسخ**: اطلاعاتی شامل:
-  - `testStats` (تعداد کل آزمون‌ها، تعداد پاسخ صحیح و غلط)  
-  - `averageTestScore` (میانگین درصد آزمون‌ها)  
-  - `totalCompletedBoxes`, `totalAssignedBoxes` در مطالعهٔ روزانه  
-
----
-
-## **تغییر رمز عبور (Password)**
-
-### 1. **Change Password**  
-- **Endpoint**: `PUT /api/password`
-- **Body (JSON)**:
-  ```json
-  {
-    "currentPassword": "OldPass123!",
-    "newPassword": "NewPass321!"
-  }
-  ```
-- اگر موفق باشد، پاسخ JSON با پیام موفقیت برمی‌گردد.
-
----
-
-## **سایر نکات مهم**
-
-- **Token Expiration**: توکن JWT پیش‌فرض ۳۰ روز معتبر است (قابل تغییر).
-- **یونیک بودن نام‌کاربری**: اگر نام‌کاربری تکراری ثبت شود، پیام خطا برمی‌گردد.
-- **دیتابیس آزمایشی**: برای وارد کردن حجم زیادی از دادهٔ درسی و کتاب‌ها به‌صورت خودکار، می‌توانید (در محیط توسعه) از اسکریپت اختصاصی Seed استفاده شود (این جزئیات در اختیار شماست، ولی در این مستند Endpoint ندارد).
-- **نقش‌های کاربری**:  
-  - `admin` می‌تواند تمام دسته‌بندی‌ها، پایه‌ها، کتاب‌ها و ... را مدیریت کند.  
-  - `consultant` به دانش‌آموزان خودش و امکانات مرتبط دسترسی دارد.  
-  - `student` تنها به اطلاعات شخصی خود دسترسی دارد و می‌تواند آزمون بدهد، مطالعه‌ٔ روزانه خود را ثبت کند و برنامه‌ریزی مشاورش را ببیند.
-
----
-
-## **چگونه بدون ارائهٔ کد اصلی، فقط از این مستند استفاده کنیم؟**
-
-اگر قصد ندارید کد اصلی را منتشر کنید، اما می‌خواهید تیم فرانت‌اند از این APIها استفاده کند، کافیست آدرس سرور و توکن‌های تستی (یا روشی برای دریافت توکن) را در اختیارشان بگذارید تا بتوانند با همین Endpointها تعامل داشته باشند. مستند حاضر برای آشنایی با ورودی‌ها و خروجی‌ها، کفایت می‌کند.
-
----
-
-### **پایان مستند**
-
-با پیروی از این راهنما، توسعه‌دهندهٔ فرانت‌اند می‌تواند تمام درخواست‌های لازم برای مدیریت کاربران، محتوای آموزشی، آزمون‌ها، چت و ... را ارسال کند و پاسخی مطابق با نیازهای اپلیکیشن خود دریافت نماید. در صورت وجود هرگونه پرسش یا مغایرت در پیاده‌سازی، لطفاً با توسعه‌دهندهٔ بک‌اند هماهنگ شوید.  
-
-**موفق باشید!**
+<div dir="rtl">
+
+# Captain
+
+بک‌اند یک سامانه‌ی مشاوره و برنامه‌ریزی درسی: مشاور برای دانش‌آموزهایش برنامه‌ی هفتگی و آزمون می‌سازد،
+دانش‌آموز مطالعه‌ی روزانه‌اش را ثبت می‌کند و دو طرف با هم چت می‌کنند.
+
+**ابزارها:** Node.js، Express، MongoDB (Mongoose)، Socket.IO، JWT
+
+> **وضعیت: در حال توسعه.** قبل از استفاده‌ی واقعی، بخش «مشکلات شناخته‌شده» را بخوان.
+
+## اجرا
+
+به Node.js 22 و یک MongoDB نیاز دارد. با Node 26 اجرا نمی‌شود، چون یکی از وابستگی‌ها قدیمی است.
+
+</div>
+
+```
+npm ci
+npm start
+```
+
+<div dir="rtl">
+
+قبل از اجرا یک فایل `.env` بساز. این فایل نباید وارد گیت شود.
+
+| متغیر | توضیح |
+|---|---|
+| `MONGO_URI` | آدرس اتصال به MongoDB |
+| `JWT_SECRET` | کلید امضای توکن‌ها؛ با `node utils/generateSecret.js` بساز |
+| `PORT` | پورت سرور، پیش‌فرض 3000 |
+| `NODE_ENV` | روی سرور واقعی `production` |
+| `CORS_ORIGINS` | دامنه‌های مجاز با ویرگول؛ در حالت `production` لازم است |
+
+## نقش‌ها
+
+- **admin:** دسته‌بندی، پایه، کتاب، فصل، درس و ریزمبحث می‌سازد. مسیری برای ساختن اولین مدیر وجود ندارد و
+  نقشش باید در دیتابیس تنظیم شود.
+- **consultant:** برای دانش‌آموزهای خودش برنامه و آزمون می‌سازد.
+- **student:** برنامه‌اش را می‌بیند، آزمون می‌دهد و مطالعه‌اش را ثبت می‌کند.
+
+## API
+
+به‌جز ثبت‌نام و ورود، همه‌ی درخواست‌ها هدر `Authorization: Bearer <token>` می‌خواهند. توکن ۳۰ روز معتبر است.
+
+| درخواست | دسترسی | بدنه یا پارامتر |
+|---|---|---|
+| `POST /api/auth/register/consultant` | عمومی | `name, username, phone, gender, gradeNumber, major, password` |
+| `POST /api/auth/register/student` | عمومی | موارد بالا و `branch, consultant` |
+| `POST /api/auth/login` | عمومی | `username, password` |
+| `GET /api/users/profile` | همه | |
+| `PUT /api/users/profile` | همه | `name, phone, password` |
+| `PUT /api/password` | همه | `currentPassword, newPassword` |
+| `GET, POST /api/categories` | خواندن: همه، ساختن: admin | `name` |
+| `GET, POST /api/grades` | خواندن: همه، ساختن: admin | `number, categoryId` |
+| `GET, POST /api/books` | خواندن: همه، ساختن: admin | `title, gradeId`، فیلتر `?gradeId=` |
+| `GET, POST /api/chapters` | خواندن: همه، ساختن: admin | `title, bookId`، فیلتر `?bookId=` |
+| `GET, POST /api/lessons` | خواندن: همه، ساختن: admin | `title, bookId` |
+| `GET, POST /api/subtopics` | خواندن: همه، ساختن: admin | `title, lessonId`، فیلتر `?lessonId=` |
+| `GET /api/consultants/students` | consultant | |
+| `GET /api/consultants/students/:studentId/progress` | consultant | |
+| `GET /api/progress/:studentId` | consultant | |
+| `POST /api/schedules` | consultant | `studentId, schedules[{day, tasks[{bookId, lessonId, time, testCount}]}]` |
+| `GET /api/schedules/:studentId` | همه، با بررسی مالکیت | |
+| `PUT /api/schedules/update-task` | student | `scheduleId, taskId, completed` |
+| `POST /api/tests` | consultant | `title, studentId, questions[{question, options, correctAnswer}]` |
+| `POST /api/tests/submit` | student | `testId, answers` |
+| `GET /api/tests/student/:studentId` | consultant | |
+| `GET /api/tests/my-tests` | student | |
+| `GET, PUT /api/daily-study` | student | `date, completedBoxes, totalBoxes` |
+| `GET, POST /api/chats` | همه | `participantIds` |
+| `POST /api/chats/message` | همه | `chatId, message` |
+
+- `gender`: یکی از `male` و `female`
+- `gradeNumber`: یکی از 10، 11 و 12
+- `major`: یکی از `Mathematics`، `Experimental` و `Humanities`
+- `correctAnswer` و `answers` شماره‌ی گزینه‌اند و از صفر شروع می‌شوند.
+
+**چت زنده (Socket.IO):** رویدادهای `joinChat` با `{chatId}` و `newMessage` با `{chatId, message}` را بفرست؛
+پیام‌ها با `messageReceived` می‌رسند.
+
+## مشکلات شناخته‌شده
+
+- ساخت کتاب، فهرست پایه‌ها، ساخت درس و ساخت برنامه‌ی هفتگی خطای 500 می‌دهند، چون مدل‌ها با کنترلرها هماهنگ نیستند.
+- گزارش `GET /api/progress/:studentId` همیشه خطای 404 می‌دهد.
+- نتیجه‌ی اعتبارسنجی ورودی‌ها بررسی نمی‌شود، پس رمز ضعیف و داده‌ی نادرست پذیرفته می‌شود.
+- دسترسی به چت محدود نیست و Socket.IO ورود کاربر را بررسی نمی‌کند.
+- دانش‌آموز پیش از ارسال پاسخ، گزینه‌ی درست را در پاسخ API می‌بیند.
+- مسیر پروفایل، رمز را بدون پرسیدن رمز فعلی عوض می‌کند.
+- اسکریپت `seed-curriculum` در `package.json` هست ولی فایلش وجود ندارد.
+
+## مجوز
+
+همه‌ی حقوق محفوظ است؛ متن کامل در [LICENSE](LICENSE).
+
+</div>
