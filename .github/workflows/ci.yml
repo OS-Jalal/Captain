@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:demo
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+      - name: Walk through the app
+        working-directory: web
+        run: |
+          export PW_CHROMIUM_PATH=$(find ~/.cache/ms-playwright -path '*chrome-linux*' -name chrome -type f | head -1)
+          node e2e.mjs server
+          node e2e.mjs server --mobile
+          node e2e.mjs demo
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start with Docker Compose
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
+          docker compose up --build --wait
+          curl --fail http://localhost:3000/api/health
+          curl --fail --silent http://localhost:3000/ | grep -q 'id="root"'
+          docker compose exec -T -e ADMIN_PASSWORD="Aa1$(openssl rand -hex 8)" app npm run create-admin
