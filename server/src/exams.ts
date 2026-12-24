@@ -1,8 +1,8 @@
 import type { Service } from './core.ts';
 import { deadline, today, score, validAnswers, canWithdraw, studentQuestions, type DTO } from '@captain/shared';
 import { Exam, trusted } from './models.ts';
-import { need, fail, type Route } from './core.ts';
-import { references } from './curriculum.ts';
+import { locked, need, fail, type Route } from './core.ts';
+import { itemKeys, references } from './curriculum.ts';
 type Test = InstanceType<typeof Exam>;
 
 export function visible(t: Test, student: boolean) {
@@ -25,10 +25,11 @@ async function submit(t: Test, at = new Date()) {
   await t.save();
 }
 
-export async function expire() {
+export async function expire(student?: string, retries = 2) {
   const now = new Date();
-  const expired = await Exam.find({ state: 'published', $or: [{ deadline: trusted({ $lte: now }) }, { due: trusted({ $lt: today(now) }) }] });
-  if (expired.length) await Exam.bulkWrite(expired.map(t => {
+  const expired = await Exam.find({ ...student && { student }, state: 'published', $or: [{ deadline: trusted({ $lte: now }) }, { due: trusted({ $lt: today(now) }) }] });
+  if (!expired.length) return;
+  const result = await Exam.bulkWrite(expired.map(t => {
     const submittedAt = t.deadline && t.deadline <= now ? t.deadline : deadline(t.due) ?? now;
     return {
       updateOne: {
@@ -40,28 +41,40 @@ export async function expire() {
       }
     };
   }));
+  if (result.matchedCount < expired.length && retries) await expire(student, retries - 1);
 }
 
 async function validate(d: DTO['exam']) {
   if (d.lesson) await references(d.lesson);
 }
 
-const listTests: Service<'empty'> = async c => {
+const listTests: Service<'empty'> = async c => Exam.aggregate([
+  { $match: { student: c.student, ...c.user.role === 'student' && { state: { $ne: 'draft' } } } },
+  { $set: { questionCount: { $size: '$questions' } } },
+  { $unset: ['questions', 'answers', 'saveOrder', '__v'] }
+]);
+
+const detail: Service<'empty'> = async c => {
   const student = c.user.role === 'student';
-  return (await Exam.find({ student: c.student, ...student && { state: trusted({ $ne: 'draft' }) } })).map(t => visible(t, student));
+  return visible(need(await Exam.findOne({ _id: c.id, student: c.student,
+    ...student && { state: trusted({ $ne: 'draft' }) } })), student);
 };
 
 const createTest: Service<'exam'> = async (c, d) => {
-  await validate(d);
-  return Exam.create({ ...d, student: c.student });
+  return locked(itemKeys(d.lesson), async () => {
+    await validate(d);
+    return Exam.create({ ...d, student: c.student });
+  });
 };
 
 const editTest: Service<'exam'> = async (c, d) => {
   const t = need(await Exam.findOne({ _id: c.id, student: c.student }));
   check(t, 'draft');
-  await validate(d);
-  t.set({ lesson: null, due: null, limit: null, ...d });
-  return t.save();
+  return locked(itemKeys(d.lesson), async () => {
+    await validate(d);
+    t.set({ lesson: null, due: null, limit: null, ...d });
+    return t.save();
+  });
 };
 
 const publish: Service<'empty'> = async c => {
@@ -82,6 +95,7 @@ const withdraw: Service<'empty'> = async c => {
   t.startedAt = undefined;
   t.deadline = undefined;
   t.answers = [];
+  t.saveOrder = undefined;
   return t.save();
 };
 
@@ -109,9 +123,16 @@ const saveAnswers: Service<'answers'> = async (c, d) => {
   const t = await open(c.student, c.id);
   if (!t.startedAt) fail();
   if (!validAnswers(t.questions, d.answers)) fail('OPTION', 400);
-  t.set('answers', d.answers);
-  await t.save();
-  return visible(t, true);
+  const saveOrder = c.res.locals.arrival as number;
+  const saved = await Exam.findOneAndUpdate({
+    _id: t.id, state: 'published', startedAt: t.startedAt,
+    $or: [{ saveOrder: null }, { saveOrder: trusted({ $lt: saveOrder }) }],
+    ...t.deadline && { $expr: trusted({ $gt: ['$deadline', '$$NOW'] }) }
+  }, { $set: { answers: d.answers, saveOrder }, $inc: { __v: 1 } }, { returnDocument: 'after' });
+  if (saved) return visible(saved, true);
+  const current = await open(c.student, c.id);
+  if (!current.startedAt || (current.saveOrder ?? 0) < saveOrder) fail();
+  return visible(current, true);
 };
 
 const submitTest: Service<'empty'> = async c => {
@@ -131,15 +152,28 @@ const correctKey: Service<'correction'> = async (c, d) => {
   return t.save();
 };
 
+function retryVersion(action: Service<'empty'>): Service<'empty'> {
+  return async (c, data) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await action(c, data);
+      } catch (e) {
+        if (!(e instanceof Error && e.name === 'VersionError') || attempt >= 3) throw e;
+      }
+    }
+  };
+}
+
 export function exams(route: Route) {
   const root = '/students/:student/tests', one = root + '/:id';
   route('get', root, 'pair', 'empty', listTests);
+  route('get', one, 'pair', 'empty', detail);
   route('post', root, 'consultant', 'exam', createTest);
   route('put', one, 'consultant', 'exam', editTest);
   route('post', one + '/publish', 'consultant', 'empty', publish);
   route('post', one + '/withdraw', 'consultant', 'empty', withdraw);
-  route('post', one + '/start', 'student', 'empty', startTest);
+  route('post', one + '/start', 'student', 'empty', retryVersion(startTest));
   route('put', one + '/answers', 'student', 'answers', saveAnswers);
-  route('post', one + '/submit', 'student', 'empty', submitTest);
+  route('post', one + '/submit', 'student', 'empty', retryVersion(submitTest));
   route('post', one + '/correct', 'consultant', 'correction', correctKey);
 }

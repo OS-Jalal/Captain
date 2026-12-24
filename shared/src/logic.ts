@@ -2,6 +2,7 @@ const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tehran', year: 'n
 export const today = (time: Date | number = Date.now()) => fmt.format(time);
 export const shift = (date: string, n: number) => new Date(Date.parse(date) + 86400000 * n).toISOString().slice(0, 10);
 export const week = (date: string) => shift(date, -((new Date(date).getUTCDay() + 1) % 7));
+export const overdueRange = (date: string) => ({ from: shift(date, -7), to: shift(date, -1) });
 // Last millisecond of a local day, using the browser's timezone database.
 export function endOfDay(date: string) {
   let lo = Date.parse(date), hi = lo + 86400000;

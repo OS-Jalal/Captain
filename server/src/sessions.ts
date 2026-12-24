@@ -3,8 +3,8 @@ import bcrypt from 'bcryptjs';
 import { randomBytes, createHash } from 'node:crypto';
 import { safePassword, password } from '@captain/shared';
 import { Session, User, trusted, type Account } from './models.ts';
-import { audit, fail, need, type Context, type Route } from './core.ts';
-const idle = 86400000, absolute = 30 * idle;
+import { locked, audit, fail, need, type Context, type Route } from './core.ts';
+const day = 86400000, idle = 7 * day, absolute = 30 * day;
 export const random = () => randomBytes(32).toString('hex');
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 const dummy = bcrypt.hashSync(random(), 12);
@@ -37,8 +37,10 @@ export async function authenticate(hash: string, touch = false) {
   const user = await User.findOne({ _id: session.user, disabled: false, version: session.version });
   if (!user || +session.expires <= Date.now() || +session.created + absolute <= Date.now()) return null;
   if (touch) {
-    session.expires = new Date(Math.min(Date.now() + idle, +session.created + absolute));
-    await session.save();
+    const expires = new Date(Math.min(Date.now() + idle, +session.created + absolute));
+    if (expires > session.expires && Date.now() + idle - +session.expires >= 300000) {
+      await Session.updateOne({ _id: session.id, expires: session.expires }, { expires });
+    }
   }
   return { session, user };
 }
@@ -46,8 +48,11 @@ export async function authenticate(hash: string, touch = false) {
 export async function revoke(c: Context, filter: Record<string, unknown>) {
   const ids = (await Session.find(filter).select('_id')).map(s => s._id);
   if (ids.length) {
-    await Session.deleteMany({ _id: trusted({ $in: ids }) });
-    c.drop(ids);
+    await locked(ids.map(id => 'socket:' + id), async () => {
+      c.drop(ids);
+      await Session.deleteMany({ _id: trusted({ $in: ids }) });
+      c.drop(ids);
+    });
   }
 }
 
@@ -72,15 +77,19 @@ export async function verifyLogin(username: string, password: string) {
 
 const login: Service<'login'> = async c => {
   const account = c.res.locals.verified as Account | null;
-  const u = account && await User.findOne({ _id: account.id, disabled: false, version: account.version });
-  if (!u) {
+  const signedIn = account && await locked(['credentials:' + account.id], async () => {
+    const u = await User.findOne({ _id: account.id, disabled: false, version: account.version });
+    if (!u) return null;
+    const hash = cookieHash(c.req.headers.cookie, c.cookie);
+    if (hash) await revoke(c, { hash });
+    return issue(c, u);
+  });
+  if (!signedIn) {
     await audit('login.failed');
     fail('LOGIN_FAILED', 401);
   }
-  const hash = cookieHash(c.req.headers.cookie, c.cookie);
-  if (hash) await revoke(c, { hash });
-  await audit('login', u.id);
-  return issue(c, u);
+  await audit('login', signedIn._id);
+  return signedIn;
 };
 
 const me: Service<'empty'> = c => publicUser(c.user);
@@ -112,13 +121,16 @@ const changePassword: Service<'change'> = async (c, d) => {
   }
   checkPassword(d.password, u.username);
   if (d.current === d.password) fail('INVALID', 400);
-  u.password = await bcrypt.hash(d.password, 12);
-  u.forced = false;
-  u.version++;
-  await u.save();
-  await revoke(c, { user: u.id });
+  const password = await bcrypt.hash(d.password, 12);
+  const signedIn = await locked(['credentials:' + u.id], async () => {
+    const updated = await User.findOneAndUpdate({ _id: u.id, version: u.version, disabled: false },
+      { password, forced: false, $inc: { version: 1 } }, { returnDocument: 'after' });
+    if (!updated) fail();
+    await revoke(c, { user: u.id });
+    return issue(c, updated);
+  });
   await audit('password.change', u.id);
-  return issue(c, u);
+  return signedIn;
 };
 
 export function sessions(route: Route) {

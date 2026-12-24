@@ -28,7 +28,7 @@ export type Context = {
   res: Response,
   id: string,
   student: string,
-  notify: (ids: string[]) => void,
+  notify: (student: string, consultant?: string) => void,
   drop: (ids: string[]) => void,
   cookie: string,
   secure: boolean;
@@ -45,11 +45,23 @@ export async function studentFor(user: Account, id: string) {
   }
   return need(await User.findOne({ _id: id, role: 'student', status: 'active', consultant: user._id }));
 }
-// One server process owns cross-collection checks and socket delivery.
-let tail = Promise.resolve();
+// Acquire in a stable order and release even if a check throws.
+const tails = new Map<string, Promise<void>>();
 
-export function exclusive<T>(run: () => Promise<T>) {
-  const result = tail.then(run);
-  tail = result.then(() => { }, () => { });
-  return result;
+export async function locked<T>(keys: string[], run: () => Promise<T>): Promise<T> {
+  const held: string[] = [];
+  let release!: () => void;
+  const done = new Promise<void>(resolve => { release = resolve; });
+  try {
+    for (const key of [...new Set(keys)].sort()) {
+      const previous = tails.get(key);
+      tails.set(key, done);
+      held.push(key);
+      if (previous) await previous;
+    }
+    return await run();
+  } finally {
+    release();
+    for (const key of held) if (tails.get(key) === done) tails.delete(key);
+  }
 }

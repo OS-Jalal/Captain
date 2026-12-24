@@ -1,7 +1,11 @@
 import type { Service } from './core.ts';
 import { levels } from '@captain/shared';
 import { Item, Task, Exam } from './models.ts';
-import { need, fail, audit, type Route } from './core.ts';
+import { locked, need, fail, audit, type Route } from './core.ts';
+
+export function itemKeys(...ids: (string | null | undefined)[]) {
+  return ids.filter(Boolean).map(id => 'item:' + id);
+}
 
 async function active(id: string, level: typeof levels[number]) {
   const item = need(await Item.findOne({ _id: id, level, archived: false }));
@@ -26,33 +30,39 @@ const listItems: Service<'empty'> = c => {
 };
 
 const createItem: Service<'item'> = async (c, d) => {
-  await parent(d.level, d.parent);
-  const item = await Item.create(d);
+  const item = await locked(itemKeys(d.parent), async () => {
+    await parent(d.level, d.parent);
+    return Item.create(d);
+  });
   await audit('create', c.user.id, item.id);
   return item;
 };
 
 const updateItem: Service<'updateItem'> = async (c, d) => {
-  const item = need(await Item.findById(c.id));
-  if (d.parent || d.archived === false) await parent(item.level, d.parent ?? item.parent);
-  if (item.level === 'subtopic' && d.parent && item.parent !== d.parent && await Task.exists({ subtopic: c.id })) fail('IN_USE');
-  item.set(d);
-  await item.save();
+  const updated = await locked(itemKeys(c.id, d.parent), async () => {
+    const item = need(await Item.findById(c.id));
+    if (d.parent || d.archived === false) await parent(item.level, d.parent ?? item.parent);
+    if (item.level === 'subtopic' && d.parent && item.parent !== d.parent && await Task.exists({ subtopic: c.id })) fail('IN_USE');
+    item.set(d);
+    return item.save();
+  });
   await audit('update', c.user.id, c.id);
-  return item;
+  return updated;
 };
 
 const deleteItem: Service<'empty'> = async c => {
-  const id = c.id;
-  need(await Item.exists({ _id: id }));
-  const fields = {
-    children: await Item.countDocuments({ parent: id }),
-    tasks: await Task.countDocuments({ $or: [{ lesson: id }, { subtopic: id }] }),
-    tests: await Exam.countDocuments({ lesson: id })
-  };
-  if (Object.values(fields).some(Boolean)) fail('IN_USE', 409, fields);
-  await Item.deleteOne({ _id: id });
-  await audit('delete', c.user.id, id);
+  await locked(itemKeys(c.id), async () => {
+    const id = c.id;
+    need(await Item.exists({ _id: id }));
+    const fields = {
+      children: await Item.countDocuments({ parent: id }),
+      tasks: await Task.countDocuments({ $or: [{ lesson: id }, { subtopic: id }] }),
+      tests: await Exam.countDocuments({ lesson: id })
+    };
+    if (Object.values(fields).some(Boolean)) fail('IN_USE', 409, fields);
+    await Item.deleteOne({ _id: id });
+  });
+  await audit('delete', c.user.id, c.id);
 };
 
 export function curriculum(route: Route) {

@@ -2,7 +2,7 @@
 
 All paths below start with `/api`. Send JSON objects with `Content-Type: application/json`. GET and DELETE inputs are query parameters. A dash means no input. Successful responses use HTTP 200. OK means `{"ok":true}`. Unknown properties are invalid. The browser-safe `@captain/shared` package exports `schemas`, the corresponding `DTO` type map, constants and calculations.
 
-Use the same origin for the SPA, API and socket. Send cookies and let the browser supply Origin. All unsafe requests require an exact Origin match with PUBLIC_URL and, when present, Sec-Fetch-Site equal to same-origin. A session cookie is HttpOnly, SameSite Strict and path /. HTTPS uses Secure and the name `__Host-captain`. HTTP uses `captain`. Idle expiry is one day and absolute expiry is 30 days. Only authenticated HTTP activity renews idle expiry.
+Use the same origin for the SPA, API and socket. Send cookies and let the browser supply Origin. All unsafe requests require an exact Origin match with PUBLIC_URL and, when present, Sec-Fetch-Site equal to same-origin. A session cookie is HttpOnly, SameSite Strict and path /. HTTPS uses Secure and the name `__Host-captain`. HTTP uses `captain`. Idle expiry is seven days and absolute expiry is 30 days. Only authenticated HTTP activity renews idle expiry. Session renewal and student lastActivity are each persisted at most once every five minutes. Socket checks do not extend either timestamp.
 
 Identifiers are lowercase 24-character hex strings. References contain IDs. Dates are Gregorian YYYY-MM-DD in Asia/Tehran. Timestamps are ISO UTC strings unless specified otherwise. Ranges include both endpoints and span 1–62 days. Weeks begin on Saturday. Optional values can be absent, and nullable fields may return null. All counts and minutes are integers. Scores and accuracies are percentages on a 100-point scale.
 
@@ -18,7 +18,7 @@ User is `{_id,username,name,role,status,disabled,forced,code?,consultant?,chat?,
 
 | Method and path | Access | Input | Response |
 |---|---|---|---|
-| GET /health | Public | – | OK |
+| GET /health | Public | – | OK when MongoDB is connected, otherwise 503 with `{"ok":false}` |
 | GET /lookup | Public | code | {name} |
 | POST /register/consultant | Public | Profile | User |
 | POST /register/student | Public | Profile plus code | User |
@@ -90,7 +90,8 @@ Test adds `{_id,student,state,startedAt?,deadline?,submittedAt?,date?,answers,co
 
 | Method and path | Access | Input | Response |
 |---|---|---|---|
-| GET /students/:student/tests | Pair | – | Test[] with role-specific visibility |
+| GET /students/:student/tests | Pair | – | Test summaries with questionCount, omitting questions and answers |
+| GET /students/:student/tests/:id | Pair | – | Test with role-specific visibility |
 | POST /students/:student/tests | Consultant | Draft input | Test |
 | PUT /students/:student/tests/:id | Consultant | Full draft input | Test |
 | POST /students/:student/tests/:id/publish | Consultant | – | Test |
@@ -100,7 +101,7 @@ Test adds `{_id,student,state,startedAt?,deadline?,submittedAt?,date?,answers,co
 | POST /students/:student/tests/:id/submit | Student | – | Submitted Test |
 | POST /students/:student/tests/:id/correct | Consultant | {key:number[]} | Rescored Test with corrected=true |
 
-Autosave the complete array in question order, using null for unanswered questions. Serialize saves and await the last save before submission. The server submits saved answers upon expiry, checked on access and every 30 seconds. On STATE refresh the test list. A corrected key must cover all questions.
+Autosave the complete array in question order, using null for unanswered questions. Overlapping saves are ordered by arrival at the API. A superseded save succeeds with the current answers while the test remains open. Await the final save before submission. Submission scores the last committed answers and closes the test to further writes. The server submits saved answers upon expiry, checked on access and every 30 seconds. On STATE refresh the test list. A corrected key must cover all questions.
 
 ## Reports
 
@@ -112,7 +113,7 @@ Period is `{from,to,planned,done,plannedMinutes,doneMinutes,studyMinutes,daily,c
 | GET /today | Student | – | {date,tasks:Task[],overdue:Task[],timer:Study or null,tests:Test[],unread} |
 | GET /overview | Consultant | – | {pending:User[],students:Summary[]} |
 
-Today includes unfinished work from the preceding seven days in overdue and published tests in tests. Summary is `{student:User,planned,done,studyMinutes,overdue,latest:Score or null,unread,reasons:string[]}`. Planned, done and study minutes cover Saturday through Friday. Overdue counts all earlier unfinished tasks. Reasons are inactive after 72 hours without activity, overdue and falling when the latest plain score decreased. Read lastActivity on student.
+Today includes unfinished work from the preceding seven days in overdue and published tests in tests. Summary is `{student:User,planned,done,studyMinutes,overdue,latest:Score or null,unread,reasons:string[]}`. Planned, done and study minutes cover Saturday through Friday. Overdue counts unfinished tasks from the seven days before today, matching /today. Reasons are inactive after 72 hours without activity, overdue and falling when the latest plain score decreased. Read lastActivity on student.
 
 ## Chat and socket events
 
@@ -131,6 +132,17 @@ Connect Socket.IO on the same origin at `/socket.io/` with `transports: ['websoc
 
 ## Operations
 
-Run one API process per database. It serializes cross-collection checks and socket delivery. Conditional writes, unique indexes and version checks protect individual documents. Standalone MongoDB has no multi-document rollback. Transfer works per student and can be retried. Week copy persists its snapshot and resumes unfinished writes by key.
+Reads take no application lock. Conditional writes, unique indexes, atomic counters and optimistic versions protect individual documents. Autosave ordering uses a timestamp with a process-local tie breaker.
+
+Run one API process per database for the following checks, which use in-memory locks keyed by resource. Password hashing and comparison run outside the locks.
+
+- Consultant eligibility during registration, requests and transfer shares a consultant lock with disabling.
+- Decisions, transfer, current consultant writes and chat creation share a student lock. It also protects week copy retries and message deduplication, position allocation and insertion for the current thread.
+- Curriculum deletion and updates coordinate with child, task and test writes by referenced item ID.
+- Login issuance and credential changes coordinate by account. Socket delivery checks the session and current assignment under the corresponding session, account and student locks so revocation and transfer cannot race an emission.
+
+Request logs include request ID, status, method, route template (null for unmatched or early failures) and durationMs. They omit raw paths and query strings.
+
+Standalone MongoDB has no multi-document rollback. Transfer works per student and can be retried. Week copy persists its snapshot and resumes unfinished writes by key.
 
 Supply environment variables externally using the names in .env.example. Use a canonical PUBLIC_URL origin without a trailing slash. Set TRUST_PROXY to the exact trusted hop count. The container runs the API. Serve the rebuilt SPA on the same origin and proxy /api and /socket.io including WebSocket upgrades. Run `npm run seed` only on an empty database before creating admins. It prints two generated passwords once. Run `npm run create-admin` with ADMIN_USERNAME and ADMIN_PASSWORD for each admin. Both scripts require MONGO_URI.

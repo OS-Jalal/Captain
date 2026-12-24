@@ -8,7 +8,7 @@ import { random } from '../src/sessions.ts';
 export const password = random().slice(0, 20) + 'Aa1';
 export const origin = 'http://localhost';
 
-export async function start(publicUrl = origin) {
+export async function start(publicUrl = origin, limits = { login: 2, address: 6, lookup: 3 }) {
   const m = await MongoMemoryServer.create();
   await mongoose.connect(m.getUri());
   try {
@@ -18,7 +18,7 @@ export async function start(publicUrl = origin) {
     await m.stop();
     throw e;
   }
-  const { server, io } = createServer(publicUrl, 0, { login: 2, address: 6, lookup: 3 });
+  const { server, io } = createServer(publicUrl, 0, limits);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert(address && typeof address === 'object');

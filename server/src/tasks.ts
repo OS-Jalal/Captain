@@ -1,8 +1,8 @@
 import type { Service } from './core.ts';
 import { validResult, shift, type DTO } from '@captain/shared';
 import { Task, Copy, Exam, uid, trusted } from './models.ts';
-import { need, fail, type Route } from './core.ts';
-import { references } from './curriculum.ts';
+import { locked, need, fail, type Route } from './core.ts';
+import { itemKeys, references } from './curriculum.ts';
 export const between = ({ from, to }: DTO['range']) => trusted({ $gte: from, $lte: to });
 
 async function validate(student: string, d: { lesson: string, subtopic?: string | null, test?: string | null; }) {
@@ -18,20 +18,24 @@ function duplicate(t: InstanceType<typeof Task>, date: string, order: number) {
 const listTasks: Service<'range'> = ({ student }, r) => Task.find({ student, date: between(r) }).sort('date order _id');
 
 const createTask: Service<'assignment'> = async ({ student }, d) => {
-  await validate(student, d);
-  return Task.create({ ...d, student });
+  return locked(itemKeys(d.lesson, d.subtopic), async () => {
+    await validate(student, d);
+    return Task.create({ ...d, student });
+  });
 };
 
 const editTask: Service<'edit'> = async ({ student, id }, d) => {
   const t = need(await Task.findOne({ _id: id, student }));
   const next = { ...t.toObject(), ...d };
-  if (d.lesson || d.subtopic || d.test) await validate(student, next);
-  const updated = await Task.findOneAndUpdate(
-    { _id: id, student, $expr: trusted({ $lte: [{ $add: ['$correct', '$wrong'] }, next.questionCount] }) },
-    { $set: d },
-    { returnDocument: 'after' }
-  );
-  return updated ?? fail('COUNT');
+  return locked(itemKeys(next.lesson, next.subtopic), async () => {
+    if (d.lesson || d.subtopic || d.test) await validate(student, next);
+    const updated = await Task.findOneAndUpdate(
+      { _id: id, student, $expr: trusted({ $lte: [{ $add: ['$correct', '$wrong'] }, next.questionCount] }) },
+      { $set: d },
+      { returnDocument: 'after' }
+    );
+    return updated ?? fail('COUNT');
+  });
 };
 
 const recordResult: Service<'result'> = async ({ student, id }, d) => {
@@ -51,8 +55,10 @@ const deleteTask: Service<'remove'> = async ({ student, id }, d) => {
 
 const duplicateTask: Service<'duplicate'> = async ({ student, id }, d) => {
   const t = need(await Task.findOne({ _id: id, student }));
-  await validate(student, t);
-  return Task.create(duplicate(t, d.date, d.order));
+  return locked(itemKeys(t.lesson, t.subtopic), async () => {
+    await validate(student, t);
+    return Task.create(duplicate(t, d.date, d.order));
+  });
 };
 
 const copyWeek: Service<'copy'> = async ({ student }, d) => {
@@ -68,7 +74,12 @@ const copyWeek: Service<'copy'> = async ({ student }, d) => {
   }
   if (copy.from !== d.from || copy.to !== d.to) fail('COPY_KEY');
   if (!copy.complete) {
-    for (const row of copy.rows) await Task.updateOne({ _id: row._id }, { $setOnInsert: row }, { upsert: true });
+    for (const row of copy.rows) {
+      await locked(itemKeys(row.lesson, row.subtopic), async () => {
+        await validate(student, row);
+        await Task.updateOne({ _id: row._id }, { $setOnInsert: row }, { upsert: true });
+      });
+    }
     copy.complete = true;
     await copy.save();
   }

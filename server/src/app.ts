@@ -15,8 +15,8 @@ import { chat } from './chat.ts';
 import { curriculum } from './curriculum.ts';
 import { reports } from './reports.ts';
 import { sockets } from './sockets.ts';
-import { User } from './models.ts';
-import { exclusive, fail, Failure, studentFor, type Route, type Context } from './core.ts';
+import { User, trusted } from './models.ts';
+import { locked, fail, Failure, studentFor, type Route, type Context } from './core.ts';
 export const routes = [accounts, sessions, tasks, study, exams, chat, curriculum, reports];
 
 function parse<T>(schema: z.ZodType<T>, value: unknown) {
@@ -45,7 +45,9 @@ export function createServer(origin: string, proxy = 0, limits = { login: 10, ad
   const secure = origin.startsWith('https:'), cookie = (secure ? '__Host-' : '') + 'captain';
   const { io, drop, refresh } = sockets(server, cookie, origin);
   app.set('trust proxy', proxy);
-  app.set('json replacer', (key: string, value: unknown) => key === '__v' ? undefined : value);
+  app.set('json replacer', (key: string, value: unknown) => key === '__v' || key === 'saveOrder' ? undefined : value);
+  // Stamp before parsing or authentication can reorder overlapping autosaves.
+  let arrival = 0;
   app.use(helmet({
     strictTransportSecurity: secure ? undefined : false,
     contentSecurityPolicy: {
@@ -62,15 +64,22 @@ export function createServer(origin: string, proxy = 0, limits = { login: 10, ad
     }
   }));
   app.use((req, res, next) => {
-    const rid = randomUUID();
+    const rid = randomUUID(), start = performance.now();
+    res.locals.arrival = arrival = Math.max(Date.now() * 1000, arrival + 1);
     res.set('X-Request-Id', rid);
     if (/^\/api(?:\/|$)/i.test(req.path)) res.set('Cache-Control', 'no-store');
-    res.on('finish', () => console.info(JSON.stringify({ rid, status: res.statusCode })));
+    res.on('finish', () => console.info(JSON.stringify({
+      rid, status: res.statusCode, method: req.method,
+      route: req.route?.path ?? null, durationMs: performance.now() - start
+    })));
     const site = req.get('sec-fetch-site');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && (req.get('origin') !== origin || site && site !== 'same-origin')) fail('ORIGIN', 403);
     next();
   });
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.get('/api/health', (_req, res) => {
+    const ok = User.db.readyState === 1;
+    res.status(ok ? 200 : 503).json({ ok });
+  });
   const registration = limiter(50);
   const route: Route = (method, path, role, key, handler) => {
     const read = method === 'get' || method === 'delete';
@@ -95,38 +104,50 @@ export function createServer(origin: string, proxy = 0, limits = { login: 10, ad
         const d = parse(schemas.login, req.body);
         res.locals.verified = await verifyLogin(d.username, d.password);
       }
-      await exclusive(async () => {
-        const changes = new Set<string>();
-        const auth = role === 'public' ? null : await authenticate(cookieHash(req.headers.cookie, cookie), true);
-        if (role !== 'public') {
-          if (!auth) fail('UNAUTHENTICATED', 401);
-          const u = auth.user;
-          if (u.forced && !['/me', '/password', '/logout'].includes(path)) fail('PASSWORD_CHANGE', 403);
-          if (role !== 'self' && (u.status !== 'active' || (role === 'pair' || role === 'chat' ? u.role === 'admin' : u.role !== role))) fail('NOT_FOUND', 404);
+      let change: { student: string, consultant?: string } | undefined;
+      const auth = role === 'public' ? null : await authenticate(cookieHash(req.headers.cookie, cookie), true);
+      if (role !== 'public') {
+        if (!auth) fail('UNAUTHENTICATED', 401);
+        const u = auth.user;
+        if (u.forced && !['/me', '/password', '/logout'].includes(path)) fail('PASSWORD_CHANGE', 403);
+        if (role !== 'self' && (u.status !== 'active' || (role === 'pair' || role === 'chat' ? u.role === 'admin' : u.role !== role))) fail('NOT_FOUND', 404);
+      }
+      const params = req.params;
+      const target = params.id ? parse(id, params.id) : '';
+      const student = params.student ? parse(id, params.student) : '';
+      if (student && auth) await studentFor(auth.user, student);
+      parse(schemas.empty, read ? req.body ?? {} : req.query);
+      const data = parse(schemas[key] as unknown as z.ZodType<DTO[typeof key]>, read ? req.query : req.body ?? {});
+      if (auth && ['/tests', '/today', '/overview', '/progress'].some(v => path.includes(v))) {
+        await expire(student || (path === '/today' ? auth.user._id : undefined));
+      }
+      const ctx = {
+        ...auth,
+        req,
+        res,
+        id: target,
+        student,
+        cookie,
+        secure,
+        drop,
+        notify: (student, consultant) => { change = { student, consultant }; }
+      } as Context;
+      const result = student && method !== 'get' && role === 'consultant'
+        ? await locked(['assignment:' + student], async () => {
+          await studentFor(ctx.user, student);
+          return handler(ctx, data);
+        })
+        : await handler(ctx, data);
+      if (auth?.user.role === 'student') {
+        const cutoff = new Date(Date.now() - 300000);
+        if (!auth.user.lastActivity || auth.user.lastActivity <= cutoff) {
+          await User.updateOne({ _id: auth.user._id, $or: [
+            { lastActivity: null }, { lastActivity: trusted({ $lte: cutoff }) }
+          ] }, { lastActivity: new Date() });
         }
-        const params = req.params;
-        const target = params.id ? parse(id, params.id) : '';
-        const student = params.student ? parse(id, params.student) : '';
-        if (student && auth) await studentFor(auth.user, student);
-        parse(schemas.empty, read ? req.body ?? {} : req.query);
-        const data = parse(schemas[key] as unknown as z.ZodType<DTO[typeof key]>, read ? req.query : req.body ?? {});
-        if (auth && ['/tests', '/today', '/overview', '/progress'].some(v => path.includes(v))) await expire();
-        const ctx = {
-          ...auth,
-          req,
-          res,
-          id: target,
-          student,
-          cookie,
-          secure,
-          drop,
-          notify: (ids: string[]) => ids.forEach(x => changes.add(x))
-        } as Context;
-        const result = await handler(ctx, data);
-        if (auth && auth.user.role === 'student') await User.updateOne({ _id: auth.user._id }, { lastActivity: new Date() });
-        if (changes.size) await refresh([...changes]);
-        res.json(result ?? { ok: true });
-      });
+      }
+      if (change) await refresh(change);
+      res.json(result ?? { ok: true });
     });
   };
   routes.forEach(register => register(route));
@@ -140,7 +161,7 @@ export function createServer(origin: string, proxy = 0, limits = { login: 10, ad
     res.status(error.status).json({ code, message, fields });
   };
   app.use(errors);
-  const sweep = setInterval(() => exclusive(expire).catch(() => console.error('Expiry check failed')), 30000);
+  const sweep = setInterval(() => expire().catch(() => console.error('Expiry check failed')), 30000);
   sweep.unref();
   server.on('close', () => clearInterval(sweep));
   return { server, io };

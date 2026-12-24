@@ -17,20 +17,24 @@ const deleteManual: Service<'empty'> = async ({ student, id }) => {
 
 const startTimer: Service<'timer'> = async ({ user: u }, d) => {
   if (d.task) need(await Task.exists({ _id: d.task, student: u.id }));
-  if (await Study.exists({ student: u.id, running: true })) fail('TIMER_RUNNING');
-  return Study.create({ ...d, student: u.id, date: today(), running: true, since: Date.now() });
+  try {
+    return await Study.create({ ...d, student: u.id, date: today(), running: true, since: Date.now() });
+  } catch (e) {
+    if ((e as { code?: number }).code === 11000) fail('TIMER_RUNNING');
+    throw e;
+  }
 };
 
 const updateTimer = (action: typeof timerActions[number]): Service<'empty'> => async ({ user: u }) => {
   const t = need(await Study.findOne({ student: u.id, running: true }));
-  const filter = { _id: t._id, running: true, since: t.since ?? null };
+  const filter = { _id: t._id, running: true, __v: t.__v };
   if (action === 'discard') {
-    await Study.deleteOne(filter);
+    if (!(await Study.deleteOne(filter)).deletedCount) fail();
     return;
   }
   const update = timerUpdate(t, action);
   if (!update) fail();
-  return need(await Study.findOneAndUpdate(filter, update, { returnDocument: 'after' }));
+  return await Study.findOneAndUpdate(filter, { $set: update, $inc: { __v: 1 } }, { returnDocument: 'after' }) ?? fail();
 };
 
 export function study(route: Route) {

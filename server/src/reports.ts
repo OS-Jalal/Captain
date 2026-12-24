@@ -1,5 +1,5 @@
 import type { Service } from './core.ts';
-import { today, week, shift, progress, previous, attention } from '@captain/shared';
+import { today, week, shift, overdueRange, progress, previous, attention } from '@captain/shared';
 import { Study, Exam, Task, User, trusted, Chat } from './models.ts';
 import { between } from './tasks.ts';
 import { unread } from './chat.ts';
@@ -20,7 +20,7 @@ const getToday: Service<'empty'> = async ({ user: u }) => {
   return {
     date,
     tasks: await Task.find({ student, date }).sort('order _id'),
-    overdue: await Task.find({ student, done: false, date: between({ from: shift(date, -7), to: shift(date, -1) }) }),
+    overdue: await Task.find({ student, done: false, date: between(overdueRange(date)) }),
     timer: await Study.findOne({ student, running: true }),
     tests: (await Exam.find({ student, state: 'published' })).map(t => visible(t, true)),
     unread: threads.reduce((n, t) => n + t.unread, 0)
@@ -32,7 +32,7 @@ const overview: Service<'empty'> = async ({ user }) => {
   const active = users.filter(u => u.status === 'active');
   const ids = active.map(u => u._id), date = today(), from = week(date), to = shift(from, 6);
   const tasks = await Task.aggregate([
-    { $match: { student: { $in: ids }, date: { $lte: to } } },
+    { $match: { student: { $in: ids }, date: { $gte: overdueRange(date).from, $lte: to } } },
     {
       $group: {
         _id: '$student',

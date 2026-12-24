@@ -1,6 +1,6 @@
 import type { Service } from './core.ts';
 import { Chat, Message, Task, Exam, User, trusted } from './models.ts';
-import { need, fail, type Route, type Context } from './core.ts';
+import { locked, need, fail, type Route, type Context } from './core.ts';
 
 async function thread(c: Context) {
   if (c.user.role === 'student') return need(await Chat.findOne({ _id: c.id, student: c.user.id }));
@@ -44,23 +44,30 @@ const messages: Service<'messages'> = async (c, d) => {
 };
 
 const sendMessage: Service<'message'> = async (c, d) => {
-  const t = await thread(c);
-  if (c.user.role === 'student' && c.user.chat !== t.id) fail('NOT_FOUND', 404);
-  const key = { chat: t._id, sender: c.user.id, clientId: d.clientId };
-  const old = await Message.findOne(key);
-  if (old) return old;
-  if (d.task) need(await Task.exists({ _id: d.task, student: t.student }));
-  if (d.test) need(await Exam.exists({ _id: d.test, student: t.student, state: trusted({ $ne: 'draft' }) }));
-  const next = need(await Chat.findByIdAndUpdate(t._id, { $inc: { seq: 1 } }, { returnDocument: 'after' }));
-  const m = await Message.create({ ...key, ...d, position: next.seq });
-  c.notify([t.student, t.consultant]);
-  return m;
+  const student = need(await Chat.findById(c.id)).student;
+  return locked(['assignment:' + student], async () => {
+    const t = await thread(c);
+    if (c.user.role === 'student' && !await User.exists({ _id: student, chat: t.id })) fail('NOT_FOUND', 404);
+    const key = { chat: t._id, sender: c.user.id, clientId: d.clientId };
+    const old = await Message.findOne(key);
+    if (old) return old;
+    if (d.task) need(await Task.exists({ _id: d.task, student: t.student }));
+    if (d.test) need(await Exam.exists({ _id: d.test, student: t.student, state: trusted({ $ne: 'draft' }) }));
+    const next = need(await Chat.findByIdAndUpdate(t._id, { $inc: { seq: 1 } }, { returnDocument: 'after' }));
+    const m = await Message.create({ ...key, ...d, position: next.seq });
+    c.notify(t.student, t.consultant);
+    return m;
+  });
 };
 
 const read: Service<'read'> = async (c, d) => {
-  const t = await thread(c);
-  if (d.position > t.seq) fail('INVALID', 400);
-  await Chat.updateOne({ _id: t._id }, { $max: { [c.user.role === 'student' ? 'studentRead' : 'consultantRead']: d.position } });
+  const student = need(await Chat.findById(c.id)).student;
+  return locked(['assignment:' + student], async () => {
+    const t = await thread(c);
+    if (d.position > t.seq) fail('INVALID', 400);
+    const field = c.user.role === 'student' ? 'studentRead' : 'consultantRead';
+    await Chat.updateOne({ _id: t._id }, { $max: { [field]: d.position } });
+  });
 };
 
 export function chat(route: Route) {
