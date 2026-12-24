@@ -5,8 +5,8 @@
   "description": "Study planning for students and their advisors",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
-  "workspaces": ["server", "web"],
-  "engines": { "node": ">=22.12" },
+  "workspaces": ["shared", "server", "web"],
+  "engines": { "node": ">=22.18" },
   "scripts": {
     "dev:server": "npm run dev -w server",
     "dev:web": "npm run dev -w web",

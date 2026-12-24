@@ -12,6 +12,7 @@
     "e2e": "node e2e.mjs"
   },
   "dependencies": {
+    "@captain/shared": "^3.0.0",
     "@fontsource-variable/vazirmatn": "^5.3.1",
     "@fontsource/lalezar": "^5.0.0",
     "react": "^19.3.1",
