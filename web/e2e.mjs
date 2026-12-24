@@ -3,8 +3,9 @@
 //   node e2e.mjs server       the real server with a temporary database (needs dist)
 // Set PW_CHROMIUM_PATH to a Chromium. Add --mobile for a phone-sized screen.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -25,10 +26,19 @@ if (server) {
   cleanup.push(() => mongo.stop());
   const cwd = fileURLToPath(new URL('../server', import.meta.url));
   const env = { ...process.env, MONGO_URI: mongo.getUri('captain'), JWT_SECRET: randomBytes(32).toString('hex'), PORT: '3066', ADMIN_PASSWORD: PASSWORD };
-  for (const script of ['create-admin', 'seed']) assert.equal(spawnSync('node', [`scripts/${script}.js`], { cwd, env, encoding: 'utf8' }).status, 0, script);
+  for (const script of ['create-admin', 'seed']) {
+    // not spawnSync: it would stop this process from reading MongoDB's output, and MongoDB waits for that
+    const [code] = await once(spawn('node', [`scripts/${script}.js`], { cwd, env, stdio: ['ignore', 'ignore', 'inherit'] }), 'exit');
+    assert.equal(code, 0, script);
+  }
   const child = spawn('node', ['src/index.js'], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] });
-  cleanup.push(() => child.kill());
-  await new Promise((done) => child.stdout.once('data', done));
+  cleanup.push(async () => {
+    const exited = once(child, 'exit');
+    child.kill();
+    await exited;
+  });
+  const [code] = await Promise.race([once(child.stdout, 'data').then(() => [null]), once(child, 'exit')]);
+  assert.equal(code, null, 'the server did not start');
   url = 'http://127.0.0.1:3066/';
 } else if (!url) {
   const { preview } = await import('vite');
