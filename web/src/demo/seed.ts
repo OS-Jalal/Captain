@@ -1,135 +1,154 @@
-import sample from '../../../server/scripts/curriculum.json';
-import { DAYS, isoDay, today } from '../format';
-import type { Curriculum, Day, Message, StudyDay, User } from '../types';
+import sample from '../../../server/scripts/curriculum.json' with {type:'json'}
+import {levels, today, shift, score} from '@captain/shared'
 
-export interface StoredTask {
-  id: string;
-  bookId: string;
-  lessonId: string;
-  time: number;
-  testCount: number;
-  correctAnswers: number;
-  wrongAnswers: number;
-  completed: boolean;
-}
-export interface StoredTest {
-  id: string;
-  title: string;
-  studentId: string;
-  createdAt: string;
-  submittedAt: string | null;
-  questions: { question: string; options: string[]; correctAnswer: number }[];
-  answers?: (number | null)[];
-  correct?: number;
-  result?: number;
-}
-export interface State {
-  users: User[];
-  curriculum: Curriculum;
-  schedules: { id: string; studentId: string; day: Day; tasks: StoredTask[] }[];
-  tests: StoredTest[];
-  study: (StudyDay & { studentId: string })[];
-  chats: { id: string; consultantId: string; studentId: string }[];
-  messages: Message[];
+export type Row=Record<string, any>
+
+export type DB=Record<string, Row[]>
+
+export const id = () => crypto.randomUUID().replaceAll('-', '').slice(0, 24)
+
+export const ago = (days=0) => new Date(Date.now() -  days * 86400000).toISOString()
+
+export function add(list:Row[], v:Row) {
+  const row:Row = {_id: id(), ...v};
+  list.push(row);
+  return row
 }
 
-export const newId = () => crypto.randomUUID();
-const ago = (days: number, minutes = 0) => new Date(Date.now() - days * 86_400_000 - minutes * 60_000).toISOString();
+export function person(db:DB, v:Row) {
+  return add(db.users, {
+    password: 'Sample123',
+    disabled: false,
+    forced: false,
+    status: 'active',
+    createdAt: ago(50),
+    updatedAt: ago(),
+    ...v
+  })
+}
 
-function buildCurriculum(): Curriculum {
-  const c: Curriculum = { categories: [], grades: [], books: [], chapters: [], lessons: [], subtopics: [] };
-  for (const [name, grades] of Object.entries(sample)) {
-    const categoryId = newId();
-    c.categories.push({ id: categoryId, name });
-    for (const [number, books] of Object.entries(grades)) {
-      const gradeId = newId();
-      c.grades.push({ id: gradeId, number: Number(number), categoryId });
-      for (const [title, chapters] of Object.entries(books)) {
-        const bookId = newId();
-        c.books.push({ id: bookId, title, gradeId });
-        for (const [title, lessons] of Object.entries(chapters)) {
-          const chapterId = newId();
-          c.chapters.push({ id: chapterId, title, bookId });
-          for (const title of lessons as string[]) c.lessons.push({ id: newId(), title, chapterId });
-        }
-      }
+export function thread(db:DB, u:Row) {
+  u.chat = add(db.chats, {student: u._id, consultant: u.consultant, seq: 0, studentRead: 0, consultantRead: 0})._id
+}
+
+export function seed() {
+  const db:DB = {
+    users: [],
+    items: [],
+    tasks: [],
+    tests: [],
+    study: [],
+    chats: [],
+    messages: [],
+    audit: [],
+    copies: [],
+    sessions: []
+  }
+
+  function tree(node:any, depth=0, parent?:string) {
+    for (const [key, val] of Object.entries(node)) {
+      const title = Array.isArray(node)?String(val):key
+      const item = add(db.items, {parent, title, level: levels[depth], archived: false})
+      if (typeof val === 'object') tree(val, depth + 1, item._id)
     }
   }
-  return c;
-}
-
-export function seed(): State {
-  const curriculum = buildCurriculum();
-  const consultant: User = { id: newId(), role: 'consultant', name: 'نرگس کاظمی', username: 'consultant', phone: '09120000001', gender: 'female', gradeNumber: 12, major: 'Mathematics', code: 'G12R001', active: true };
-  const student = (name: string, username: string, code: string, branch: string): User => ({
-    id: newId(), role: 'student', name, username, phone: '09120000002', gender: code[0] === 'G' ? 'female' : 'male', gradeNumber: 12, major: 'Mathematics', code, branch, active: true, consultant: consultant.id,
-  });
-  const students = [student('آرش رستگار', 'student', 'B12R002', 'الف'), student('هستی مرادی', 'hasti', 'G12R003', 'ب'), student('مانی شریف', 'mani', 'B12R004', 'الف')];
-  const admin: User = { id: newId(), role: 'admin', name: 'مدیر سامانه', username: 'admin', active: true };
-
-  // [day index, lesson index, minutes, questions]
-  const plan = [
-    [0, 0, 90, 20], [0, 8, 75, 15], [1, 1, 90, 20], [2, 3, 60, 15], [2, 14, 45, 0], [3, 9, 90, 25],
-    [4, 4, 75, 20], [4, 15, 45, 10], [5, 5, 90, 0], [6, 10, 60, 30],
-  ];
-  const now = DAYS.indexOf(today());
-  const share = [1, 0.8, 0.4];
-  const schedules = students.flatMap((s, si) =>
-    DAYS.map((day, di) => ({
-      id: newId(),
-      studentId: s.id,
-      day,
-      tasks: plan
-        .filter(([d]) => d === di)
-        .map(([, lesson, time, testCount], ti) => {
-          const l = curriculum.lessons[lesson];
-          // days that have passed are done, more or less, depending on the student
-          const completed = di < now && ((di * 3 + ti * 5 + si) % 10) / 10 < share[si];
-          const correctAnswers = completed ? Math.round(testCount * (0.8 - si * 0.12)) : 0;
-          return { id: newId(), bookId: curriculum.chapters.find((c) => c.id === l.chapterId)!.bookId, lessonId: l.id, time, testCount, correctAnswers, wrongAnswers: completed ? Math.floor((testCount - correctAnswers) / 2) : 0, completed };
-        }),
-    })),
-  );
-
-  const motion = [
-    { question: 'متحرکی با سرعت ثابت ۲۰ متر بر ثانیه حرکت می‌کند. در ۵ ثانیه چند متر جابه‌جا می‌شود؟', options: ['۴', '۲۵', '۱۰۰', '۲۰۰'], correctAnswer: 2 },
-    { question: 'سطح زیر نمودار سرعت بر حسب زمان کدام کمیت را نشان می‌دهد؟', options: ['شتاب', 'جابه‌جایی', 'نیرو', 'تکانه'], correctAnswer: 1 },
-    { question: 'خودرویی از حال سکون با شتاب ثابت ۲ متر بر مجذور ثانیه راه می‌افتد. سرعتش پس از ۶ ثانیه چند متر بر ثانیه است؟', options: ['۳', '۸', '۱۲', '۳۶'], correctAnswer: 2 },
-  ];
-  const functions = [
-    { question: 'نمودار y = f(x − ۲) نسبت به نمودار f چه تغییری کرده است؟', options: ['۲ واحد به راست', '۲ واحد به چپ', '۲ واحد به بالا', '۲ واحد به پایین'], correctAnswer: 0 },
-    { question: 'کدام تابع در همه‌ی اعداد حقیقی اکیداً صعودی است؟', options: ['x²', 'x³', '|x|', '−x'], correctAnswer: 1 },
-    { question: 'دوره‌ی تناوب y = sin(۲x) کدام است؟', options: ['۴π', '۲π', 'π', 'π⁄۲'], correctAnswer: 2 },
-    { question: 'مشتق تابع x² در نقطه‌ی x = ۳ چند است؟', options: ['۳', '۶', '۹', '۲'], correctAnswer: 1 },
-  ];
-  const submitted = (studentId: string, answers: (number | null)[], days: number): StoredTest => {
-    const correct = functions.filter((q, i) => q.correctAnswer === answers[i]).length;
-    return { id: newId(), title: 'تابع و مشتق', studentId, createdAt: ago(days + 1), submittedAt: ago(days), questions: functions, answers, correct, result: Math.round((correct / functions.length) * 1000) / 10 };
-  };
-  const tests: StoredTest[] = [
-    { id: newId(), title: 'حرکت بر خط راست', studentId: students[0].id, createdAt: ago(1), submittedAt: null, questions: motion },
-    submitted(students[0].id, [0, 1, 1, 1], 4),
-    submitted(students[1].id, [0, 1, 2, null], 3),
-  ];
-
-  const study = students.flatMap((s, si) =>
-    Array.from({ length: 10 }, (_, i) => ({ studentId: s.id, date: isoDay(-1 - i), totalBoxes: 4 + ((i + si) % 3), completedBoxes: Math.max(1, 4 + ((i + si) % 3) - ((i * 2 + si) % 4) - si) })),
-  );
-  study.push({ studentId: students[0].id, date: isoDay(), totalBoxes: 5, completedBoxes: 2 });
-
-  const chat = { id: newId(), consultantId: consultant.id, studentId: students[0].id };
-  const say = (senderId: string, message: string, timestamp: string): Message => ({ id: newId(), chatId: chat.id, senderId, message, timestamp });
-  return {
-    users: [admin, consultant, ...students],
-    curriculum,
-    schedules,
-    tests,
-    study,
-    chats: [chat],
-    messages: [
-      say(students[0].id, 'سلام. تست‌های مثلثات را زدم ولی معادله‌ها وقتم را زیاد می‌گیرد.', ago(1, 50)),
-      say(consultant.id, 'سلام آرش. اول ده تست بدون زمان بزن، بعد همان‌ها را با زمان تکرار کن.', ago(1, 35)),
-      say(consultant.id, 'یک آزمون کوتاه حرکت هم برایت گذاشتم. تا آخر هفته تحویلش بده.', ago(1, 34)),
-    ],
-  };
+  tree(sample)
+  const lessons = db.items.filter(x => x.level === 'lesson').map(x => x._id)
+  const admin = person(db, {name: 'مینا پارسا', role: 'admin', username: 'admin'})
+  const owner = person(db, {name: 'سارا مهرآیین', role: 'consultant', username: 'coach', code: 'CAPTAIN'})
+  const waiting = person(db, {name: 'نیما پرتو', role: 'consultant', username: 'second', status: 'pending', code: 'BAHAR'})
+  add(db.audit, {event: 'register', actor: waiting._id, at: ago()})
+  add(db.audit, {event: 'approve', actor: admin._id, target: owner._id, at: ago(40)})
+  const questions = [
+    {
+      prompt: 'مشتق تابع ثابت چقدره؟',
+      options: ['صفر', 'یک', 'خود تابع', 'تعریف نمی‌شه'],
+      correct: 0,
+      explanation: 'تابع ثابت تغییر نمی‌کنه، پس شیبش صفره.'
+    },
+    {
+      prompt: 'شیب خط نیمساز ربع اول چقدره؟',
+      options: ['صفر', 'یک', 'دو', 'منفی یک'],
+      correct: 1,
+      explanation: 'تغییر طول و عرض روی این خط برابره.'
+    },
+    {
+      prompt: 'مشتق مجذور متغیر در نقطهٔ یک چقدره؟',
+      options: ['یک', 'صفر', 'دو', 'سه'],
+      correct: 2,
+      explanation: 'مشتق دو برابر متغیره.'
+    }
+  ]
+ ;
+  ['رها نیک‌پی', 'آرمان روشنی', 'پریا بامداد', 'کسری بهار', 'یلدا آرام', 'نسیم آزاده', 'کیان دُر', 'پویان سپهر'].forEach((name, i) => {
+    const u = person(db, {
+      name,
+      username: 'student' + i,
+      role: 'student',
+      consultant: owner._id,
+      gradeNumber: 12,
+      major: 'Mathematics',
+      lastActivity: ago(i === 1?5:0),
+      status: i === 7?'pending':'active'
+    })
+    if (i === 7) return
+    thread(db, u)
+    const student = u._id, chat = u.chat
+    const story = [
+      'سلام، برای مشتق از کجا شروع کنم؟',
+      'اول نمودارها رو مرور کن. کدوم قسمت سخته؟',
+      'شیب خط مماس رو با شیب خط قاطع قاطی می‌کنم.',
+      'دو نقطه رو کم‌کم به هم نزدیک کن و تغییر شیب رو ببین.',
+      'با شکل خیلی بهتر شد. تست هم بزنم؟',
+      'آره، آزمون کوتاه مشتق رو گذاشتم. بعدش سؤال‌های علامت‌دار رو با هم حل می‌کنیم.'
+    ]
+    if (i %  2) story.pop()
+    story.forEach((text, j) => add(db.messages, {text, position: j + 1, chat, sender: j %  2?owner._id:student, at: ago((6 -  j) / 5), clientId: id()}))
+    Object.assign(db.chats.at(-1)!, {seq: story.length, studentRead: 4, consultantRead: 4})
+    const exam = {student, lesson: lessons[5], questions, corrected: false}
+    const open = add(db.tests, {
+      ...exam,
+      title: 'آزمون کوتاه مشتق',
+      limit: 15,
+      due: shift(today(), 2),
+      state: 'published',
+      answers: [null, null, null]
+    })
+    add(db.tests, {...exam, title: 'مرور شیب خط', state: 'draft', answers: []})
+    for (let n = 5;n >= 1;n--) {
+      const answers = i === 3 && n === 1?[2, 0, 2]:[0, 1, n %  2?2:1]
+      add(db.tests, {
+        ...exam,
+        title: 'سنجش حسابان · ' + new Intl.NumberFormat('fa').format(6 -  n),
+        state: 'submitted',
+        answers,
+        score: score(questions, answers),
+        submittedAt: ago(n * 6 -  5),
+        date: shift(today(), 5 -  n * 6)
+      })
+    }
+    for (let n = -35;n <= 6;n++) {
+      const date = shift(today(), n)
+      for (let j = 0;j < 3 + (i + n + 35) %  2;j++) {
+        const done = (n < 0 || n === 0 && j === 0) && !(i === 1 && n >= -4) && !(i === 2 && n >= -2 && j === 1) && !(i === 0 && n === -1 && j === 2)
+        const lesson = lessons[n === 0?[0, 5, 10, 14][j]:(i + j * 5 + n + 35) %  lessons.length]
+        add(db.tasks, {
+          student,
+          date,
+          lesson,
+          order: j * 10,
+          minutes: 30 + j * 15,
+          questionCount: 15,
+          note: j === 1?'اول مثال‌های کتاب رو بخون و تست‌های سخت رو مشخص کن.':'از اشتباه‌های دفعهٔ قبل شروع کن.',
+          test: n === 0 && j === 1?open._id:undefined,
+          done,
+          recorded: done,
+          correct: done?8 + j:0,
+          wrong: done?4 -  j:0
+        })
+      }
+      if (n <= 0 && (i !== 1 || n < -4)) add(db.study, {student, date, minutes: n === 0?30:70 + (n + 35) * 17 %  90 + i * 4, manual: true, ms: 0, running: false})
+    }
+  })
+  return db
 }

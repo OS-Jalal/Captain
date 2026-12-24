@@ -7,101 +7,88 @@ tests; the student fills in the bubbles; both see how it is going.
 
 **[Open the demo](https://os-jalal.github.io/Captain/)** · [فارسی](README.fa.md)
 
-![The first page, drawn like an exam answer sheet](docs/media/welcome.png)
+![A student's week, drawn like an exam answer sheet](docs/media/week.png)
 
-| Weekly plan | Advisor's students |
+| Taking a test | Advisor's students |
 | --- | --- |
-| ![Weekly plan of a student](docs/media/week.png) | ![Students and their progress](docs/media/students.png) |
+| ![A question with its answer sheet](docs/media/test.png) | ![Students and their progress](docs/media/students.png) |
 
 The demo needs no account and no server: sample data lives in your own browser.
 
 ## What it does
 
-- **Students** tick off tasks, record right and wrong answers, log daily study boxes, take tests and
-  chat with their advisor.
-- **Advisors** plan each day from the curriculum, write multiple-choice tests that grade themselves
-  and follow each student's progress. Students join with the advisor's code.
-- **Admins** manage subjects, books, chapters and lessons, and disable accounts.
+- **Students** see today's tasks and anything left over, study with a timer, record right and wrong
+  answers, take timed tests, follow their progress and ask their advisor about a task.
+- **Advisors** plan real dates, copy a week, write multiple-choice tests that grade themselves, correct
+  an answer key later, and see who needs attention. Students join with the advisor's code, and the
+  advisor accepts them.
+- **Admins** approve advisors, move students between advisors, reset passwords, manage subjects and
+  read the audit log.
 
-Built with React, TypeScript and Vite in `web/`, and Node.js, Express 5, MongoDB (Mongoose 9) and
-Socket.IO in `server/`.
+Built with React, TypeScript and Vite in `web/`, Node.js, Express 5, MongoDB (Mongoose 9) and
+Socket.IO in `server/`, and rules shared by both in `shared/`.
 
 ## Run it
 
-With Docker, put a `JWT_SECRET` of at least 32 characters in a file named `.env`, then:
+With Docker, put these in a file named `.env`:
+
+```
+MONGO_USER=captain
+MONGO_PASSWORD=        # letters and digits only
+PUBLIC_URL=http://localhost:3000
+```
 
 ```
 docker compose up --build
+docker compose exec -e ADMIN_USERNAME=admin -e ADMIN_PASSWORD app npm run create-admin
 ```
 
-Without Docker you need Node.js 22.12 or newer and a MongoDB. Copy `.env.example` to `.env`, fill it
-in, then:
+The second command takes `ADMIN_PASSWORD` from your own environment.
+
+Without Docker you need Node.js 22.18 or newer and a MongoDB. Set `MONGO_URI` and `PUBLIC_URL`, then:
 
 ```
 npm ci
 npm run build
-npm start            # http://localhost:3000
+npm run create-admin   # also needs ADMIN_USERNAME and ADMIN_PASSWORD
+npm start              # http://localhost:3000
 ```
 
-Set `ADMIN_PASSWORD` in the environment and run `npm run create-admin` to create the admin account
-(the username is `admin` unless you set `ADMIN_USERNAME`). `npm run seed` fills an empty database with
-a small curriculum, an advisor and a student, and prints their password once.
+| Variable | Meaning |
+| --- | --- |
+| `MONGO_URI` | The database, such as `mongodb://localhost:27017/captain` |
+| `PUBLIC_URL` | The exact address people open, without a path. Requests from other addresses are refused. |
+| `PORT` | Default `3000` |
+| `TRUST_PROXY` | Number of reverse proxies in front of the server, default `0` |
 
-For development, run `npm run dev:server` and `npm run dev:web` in two terminals.
+`npm run seed` fills an empty database with a small curriculum, an advisor and a student, and prints
+their passwords once. For development, run `npm run dev:server` and `npm run dev:web` in two terminals.
 
 ## Security
 
-- Every request is validated, and students and advisors only reach their own data.
-- Passwords are hashed with bcrypt. Changing one needs the current password and ends other sessions.
-- Correct answers are not sent to a student before the test is submitted.
-- Live messages need a signed-in connection, and only the two people in a chat receive them.
-- Sign-in and registration are rate limited.
+- Sessions are random tokens in an `HttpOnly`, `SameSite=Strict` cookie, stored hashed. People can see
+  their devices and sign them out, and changing a password ends every other session.
+- Every request is validated, and requests from another origin are refused.
+- Students and advisors only reach their own data. Advisors need an admin's approval.
+- Correct answers are not sent to a student before the test is submitted, and the deadline is kept by
+  the server.
+- Sign-in and registration are rate limited, and account events go to an audit log.
 
-Anyone can register as an advisor; an admin can disable accounts. The session token is kept in the
-browser's local storage. Put the server behind HTTPS and set `TRUST_PROXY` to the number of proxies.
+Put the server behind HTTPS and set `TRUST_PROXY`. Run one server process: locks and live connections
+are kept in memory.
 
 ## Tests
 
 ```
-npm test                                # API tests with a temporary MongoDB
+npm run typecheck && npm test           # rules, API and demo contract, with a temporary MongoDB
 npm run build && npm run build:demo
-cd web && node e2e.mjs server           # the whole app in a headless browser
+cd web && node e2e.mjs server           # the whole app in a browser; add --mobile, or use demo
 ```
 
-`e2e.mjs` needs a Chromium: set `PW_CHROMIUM_PATH`. The first test run downloads a MongoDB binary.
+Set `PW_CHROMIUM_PATH` to use a particular Chromium. The first test run downloads a MongoDB binary.
 
-## API
-
-Send `Authorization: Bearer <token>` with everything except registration and sign-in.
-
-| Request | Who | Body or query |
-| --- | --- | --- |
-| `POST /api/auth/register/consultant` | anyone | `name, username, phone, gender, gradeNumber, major, password` |
-| `POST /api/auth/register/student` | anyone | the same, `consultantCode` and optional `branch` |
-| `POST /api/auth/login` | anyone | `username, password` |
-| `GET`, `PUT /api/users/profile` | all | `name, phone` |
-| `PUT /api/password` | all | `currentPassword, newPassword` |
-| `GET /api/users`, `PATCH /api/users/:id` | admin | `active` |
-| `GET /api/curriculum` | all | |
-| `GET /api/{level}` | all | parent filter, such as `?bookId=` |
-| `POST`, `PUT`, `DELETE /api/{level}[/:id]` | admin | `name`, `number` or `title`, and the parent id |
-| `GET /api/consultants/students` | consultant | |
-| `GET /api/progress/:studentId` | student, consultant | |
-| `GET /api/schedules/:studentId` | student, consultant | |
-| `POST /api/schedules` | consultant | `studentId, schedules[{day, tasks[{id?, bookId, lessonId, time, testCount}]}]` |
-| `PUT /api/schedules/update-task` | student | `scheduleId, taskId, completed, correctAnswers, wrongAnswers` |
-| `POST /api/tests` | consultant | `title, studentId, questions[{question, options, correctAnswer}]` |
-| `GET /api/tests/student/:studentId` | consultant | |
-| `GET /api/tests/my-tests`, `POST /api/tests/submit` | student | `testId, answers` (`null` for blank) |
-| `GET`, `PUT /api/daily-study` | student | `date, completedBoxes, totalBoxes` |
-| `GET`, `POST /api/chats` | student, consultant | `studentId` (consultants) |
-| `GET /api/chats/:chatId/messages` | student, consultant | `?before=` |
-| `POST /api/chats/message` | student, consultant | `chatId, message` |
-
-The levels are `categories`, `grades`, `books`, `chapters`, `lessons` and `subtopics`. Connect to
-Socket.IO with `auth: { token }` and listen for `messageReceived`.
-
-Version 2 changed the data model, and there is no migration from a version 1 database.
+The API is described in [docs/api.md](docs/api.md). Version 3 changed the data model, and there is no
+migration from older databases.
 
 ## People
 

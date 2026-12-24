@@ -1,87 +1,162 @@
-import type { Message, Session } from './types';
+import {useEffect, useState, useSyncExternalStore} from 'react'
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
+export const demo = import.meta.env.MODE === 'demo'
+
+export type Row=Record<string, any>
+
+export const uid = () => crypto.randomUUID()
+const cache = new Map<string, any>(), requests = new Map<string, Promise<void>>()
+const listeners = new Set<()=>void>()
+
+function update() {listeners.forEach(f => f())}
+let version = 0, rotating = false
+
+export function refresh(clear=false) {
+  if (rotating) return
+  version++;
+  requests.clear()
+  if (clear) cache.clear()
+  update()
+}
+
+export function draftsClear(id:string) {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('draft:' + id + ':')) localStorage.removeItem(k)
+}
+
+export function useDraft<T>(id:string, name:string, initial:T) {
+  const key = 'draft:' + id + ':' + name
+  const [value, set] = useState<T>(() => JSON.parse(localStorage.getItem(key) ?? 'null') ?? initial)
+
+  function save(next:T) {
+    localStorage.setItem(key, JSON.stringify(next));
+    set(next)
   }
+ // A response from a previous mount must not erase a newer edit.
+
+  function clear(expected=value) {
+    const saved = localStorage.getItem(key)
+    if (saved !== null && saved !== JSON.stringify(expected)) return
+    localStorage.removeItem(key)
+    set(initial)
+  }
+  return [value, save, clear] as const
 }
 
-/** What the pages talk to: the real server, or the in-browser one of the demo. */
-export interface Backend {
-  request(method: string, path: string, body: unknown, token: string | null): Promise<unknown>;
-  listen(token: string, onMessage: (message: Message) => void): () => void;
-}
-
-export const DEMO = import.meta.env.MODE === 'demo';
-const backend: Promise<Backend> = import.meta.env.MODE === 'demo' ? import('./demo/backend').then((m) => m.demoBackend) : import('./server').then((m) => m.serverBackend);
-
-const KEY = 'captain-session';
-let session: Session | null = null;
-try {
-  session = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-} catch {
-  // a damaged entry just means signing in again
-}
-let onChange: (session: Session | null) => void = () => {};
-
-export const getSession = () => session;
-export const onSession = (fn: typeof onChange) => {
-  onChange = fn;
-};
-export function setSession(next: Session | null) {
-  session = next;
-  if (next) localStorage.setItem(KEY, JSON.stringify(next));
-  else localStorage.removeItem(KEY);
-  onChange(next);
-}
-
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const token = session?.token ?? null;
+export async function call(path:string, data?:Row, method=data?'POST':'GET') {
+  const rotate = ['/login', '/logout', '/password', '/role', '/reset'].includes(path)
+  let succeeded = false
+  if (rotate) rotating = true
   try {
-    return (await (await backend).request(method, `/api${path}`, body, token)) as T;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401 && token && session?.token === token) setSession(null);
-    throw error;
+    const result = await transport(path, data, method)
+    if (path === '/logout') window.dispatchEvent(new Event('signedout'))
+    succeeded = true
+    if (!rotate && method !== 'GET') {
+      if (path.endsWith('/result')) {
+        for (const [key, value] of cache) {
+          const replace = (rows:Row[]) => rows.map(row => row._id === result._id?result:row)
+          if (key === '/today') cache.set(key, {...value, tasks: replace(value.tasks), overdue: replace(value.overdue).filter(t => !t.done)})
+          if (key.includes('/tasks?')) cache.set(key, replace(value))
+        }
+      }
+      refresh()
+    }
+    return result
+  }catch(e:any) {
+    if (e.code === 'UNAUTHENTICATED' && path !== '/me') refresh(true)
+    if (e.code === 'STATE') refresh()
+    throw e
+  }finally {
+ if (rotate) {
+    rotating = false;
+    refresh(succeeded)
   }
+ }
+}
+async function transport(path:string, data:Row|undefined, method:string) {
+  let result
+  if (import.meta.env.MODE === 'demo') {
+    result = await (await import('./demo/backend')).request(method, path, data)
+  }else {
+    const res = await fetch('/api' + path, {method, headers: {'Content-Type': 'application/json'}, body: data?JSON.stringify(data):undefined})
+    result = await res.json()
+    if (!res.ok) {
+ throw {...result, rid: res.headers.get('X-Request-Id')}
+ }
+  }
+  return result
 }
 
-export function listen(onMessage: (message: Message) => void) {
-  let stop = () => {};
-  let cancelled = false;
-  void backend.then((b) => {
-    if (!cancelled && session) stop = b.listen(session.token, onMessage);
-  });
-  return () => {
-    cancelled = true;
-    stop();
-  };
+function subscribe(fn:()=>void) {
+  listeners.add(fn);
+  return () => {listeners.delete(fn)}
 }
 
-const MESSAGES: Record<string, string> = {
-  'Wrong username or password': 'نام کاربری یا رمز اشتباه است.',
-  'Username is already taken': 'این نام کاربری قبلاً ثبت شده. یکی دیگر انتخاب کن.',
-  'No consultant has this code': 'مشاوری با این کد پیدا نشد. کد را دوباره از مشاورت بپرس.',
-  'Current password is wrong': 'رمز فعلی اشتباه است.',
-  'Invalid phone number': 'شماره‌ی تلفن را با رقم و بدون فاصله وارد کن؛ مثل 09123456789.',
-  'Username must be 3 to 30 characters: letters, digits, dot or underscore': 'نام کاربری باید ۳ تا ۳۰ حرف انگلیسی، رقم، نقطه یا زیرخط باشد.',
-  'Password must have at least 8 characters': 'رمز باید دست‌کم ۸ نویسه باشد.',
-  'Password needs an uppercase letter, a lowercase letter and a digit': 'رمز باید حرف بزرگ و کوچک انگلیسی و رقم داشته باشد.',
-  'Password is too long': 'رمز خیلی طولانی است.',
-  'Already exists': 'موردی با همین نام از قبل هست.',
-  'This item is still in use': 'این مورد زیرمجموعه دارد یا در برنامه‌ای استفاده شده. اول آن‌ها را بردار.',
-  'More answers than planned questions': 'جمع درست و غلط از تعداد تست‌ها بیشتر است.',
-  'This test was already submitted': 'این آزمون قبلاً تحویل داده شده.',
-};
-
-export function explain(error: unknown) {
-  if (!(error instanceof ApiError)) return 'ارتباط با سرور برقرار نشد. اینترنتت را چک کن و دوباره امتحان کن.';
-  if (MESSAGES[error.message]) return MESSAGES[error.message];
-  if (error.status === 401) return 'نشستت تمام شده. دوباره وارد شو.';
-  if (error.status === 429) return 'تعداد تلاش‌ها زیاد بود. یک ربع دیگر امتحان کن.';
-  if (error.status === 404) return 'این مورد پیدا نشد؛ شاید حذف شده باشد.';
-  if (error.status === 400) return 'یکی از مقدارها درست نیست. فرم را بازبینی کن.';
-  return 'سرور نتوانست این کار را انجام دهد. کمی بعد دوباره امتحان کن.';
+// Only the admin directory needs to join records from multiple pages.
+async function query(path:string){
+  if(path!=='admin-directory')return call(path)
+  const {users,total}=await call('/admin/users')
+  for(let page=2;users.length<total;page++){
+    const more=await call('/admin/users?page='+page)
+    if(!more.users.length)break
+    users.push(...more.users)
+  }
+  return users as Row[]
 }
+
+export function useQuery<T=any>(path:string):T|undefined {
+  const v = useSyncExternalStore(subscribe, () => version)
+  const data = useSyncExternalStore(subscribe, () => cache.get(path))
+  useEffect(() => {
+    if (rotating || !path || requests.has(path)) return
+    requests.set(path, query(path).then(x => {
+ if (version === v) {
+      cache.set(path, x);
+      update()
+    }
+ }).catch(e => {
+      if (version !== v) return
+      if (path === '/me' && e.code === 'UNAUTHENTICATED') {
+        cache.clear()
+        cache.set(path, null)
+      }
+ else report(e)
+      update()
+    }))
+  }, [path, v])
+  return data
+}
+const errors:Row = {
+  ORIGIN: 'از نشانی اصلی سایت وارد شو.',
+  PASSWORD_CHANGE: 'برای ادامه رمز رو عوض کن.',
+  COPY_KEY: 'هفته رو دوباره باز کن و کپی کن.',
+  INTERNAL: 'سرور پاسخ نداد. کمی بعد دوباره تلاش کن.',
+  INVALID: 'اطلاعات رو بررسی کن و دوباره بفرست.',
+  LOGIN_FAILED: 'نام کاربری یا رمز درست نیست. دوباره امتحان کن.',
+  NOT_FOUND: 'پیدا نشد. کد یا دسترسی رو بررسی کن.',
+  USERNAME_TAKEN: 'این نام قبلاً ثبت شده. یکی دیگه بنویس.',
+  PASSWORD_USERNAME: 'نام کاربری رو از رمز حذف کن.',
+  PASSWORD_WRONG: 'رمز فعلی درست نیست. دوباره وارد کن.',
+  HAS_STUDENTS: 'اول دانش‌آموزها رو منتقل کن.',
+  COUNT: 'جمع درست و غلط رو با تعداد سؤال‌ها بررسی کن.',
+  STATE: 'وضعیت تغییر کرده. برگه رو دوباره بررسی کن.',
+  LIMIT: 'کمی صبر کن و دوباره تلاش کن.',
+  IN_USE: 'هنوز استفاده می‌شه. بایگانی کن.',
+  TIMER_RUNNING: 'اول زمان‌سنج قبلی رو ببند.',
+  HAS_RESULTS: 'نتیجه ثبت شده. دوباره حذف رو بررسی کن.',
+  CONFLICT: 'این مورد تکراریه. تغییرش بده.',
+  OPTION: 'گزینه‌ها رو بررسی کن.',
+  PARENT: 'شاخهٔ بالاتر رو بررسی کن.',
+  TOO_LARGE: 'حجم زیاده. متن رو کوتاه کن.',
+  UNAUTHENTICATED: 'نشستت تموم شده. دوباره وارد شو.'
+}
+
+export const describe = (e:any) => errors[e.code] || 'ارتباط برقرار نشد. اینترنت رو بررسی کن و دوباره تلاش کن.'
+
+export function report(e:any) {
+  if (e.code === 'STATE') refresh()
+  window.dispatchEvent(new CustomEvent('problem', {detail: describe(e)}))
+}
+
+export function range(from:string, to:string) {return '?from=' + from + '&to=' + to}
+
+export type Page={me:Row, student:Row, base:string, route:string, arg:string, extra:string, items:Row[], home:any}

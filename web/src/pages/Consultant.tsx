@@ -1,300 +1,188 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { api } from '../api';
-import { DAYS, DAY_NAMES, MAJOR_NAMES, fa, longDay, minutes, percent, toNumber } from '../format';
-import type { Curriculum, Day, DayPlan, Progress, Student, Test, User } from '../types';
-import { Alert, Bubbles, Empty, Loaded, useAction, useLoad } from '../ui';
-import { Review, TestList } from './Tests';
+import {useState} from 'react'
+import {week, today, shift} from '@captain/shared'
+import {call, range, useQuery, useDraft, uid, type Page, type Row} from '../api'
+import {Action, Bubble, Copy, Form, Lesson, Num, Strip, Loading, daysOf} from '../ui'
+import {fa, minutes, percent, longDay, shortDate} from '../format'
+const reason:Row = {overdue: 'کار عقب‌افتاده', inactive: 'سه روزه نیومده', falling: 'افت نمره'}
 
-export function StudentsPage({ user }: { user: User }) {
-  const students = useLoad<Student[]>('/consultants/students');
-  return (
-    <>
-      <h1>دانش‌آموزها</h1>
-      <p className="lead">کد مشاوره‌ات <b className="code" dir="ltr">{user.code}</b> است. دانش‌آموزها موقع ثبت‌نام آن را وارد می‌کنند.</p>
-      <Loaded from={students}>
-        {(list) =>
-          list.length ? (
-            <ul className="lines students">
-              {list.map((s) => (
-                <li key={s.id}>
-                  <a href={`#/students/${s.id}`}>
-                    <span>
-                      <strong>{s.name}</strong>
-                      <small>پایه‌ی {fa(s.gradeNumber!)} {MAJOR_NAMES[s.major!]}{s.branch && `، کلاس ${s.branch}`}</small>
-                    </span>
-                    <TaskSummary progress={s.progress} />
-                    <b className="score">{s.progress.averageTestScore === null ? <small>بی‌آزمون</small> : percent(s.progress.averageTestScore)}</b>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Empty title="هنوز دانش‌آموزی نداری">کد بالا را به دانش‌آموزهایت بده تا با آن ثبت‌نام کنند.</Empty>
-          )
-        }
-      </Loaded>
-    </>
-  );
+function Summary({s}:{s:Row}) {
+  const u = s.student, from = week(today())
+  const tasks = useQuery<Row[]>('/students/' + u._id + '/tasks' + range(from, shift(from, 6)))
+  const root = '#s/' + u._id + '/'
+  return <div className="summary">
+    <div><a href={root + 'plan'}>{u.name}</a><small>{s.reasons.map((r:string) => reason[r]).join('، ')}</small></div>
+    <Strip tasks={tasks || []}/>
+    <span>{minutes(s.studyMinutes)}<small>{s.latest?'آخرین نمره ' + percent(s.latest.plain):'بدون نمره'}</small></span>
+    <div className="line"><a href={root + 'plan'}>برنامه</a><a href={root + 'chat'}>پیام {!!s.unread && fa(s.unread)}</a></div>
+  </div>
 }
 
-const TaskSummary = ({ progress: { tasks } }: { progress: Progress }) =>
-  tasks.total ? <Bubbles filled={tasks.completed} total={tasks.total} label={`${fa(tasks.completed)} کار از ${fa(tasks.total)} کار این هفته انجام شده`} /> : <small>برنامه‌ای ندارد</small>;
-
-const TABS = [['', 'برنامه'], ['tests', 'آزمون‌ها'], ['progress', 'پیشرفت']] as const;
-
-export function StudentPage({ path }: { path: string }) {
-  const [id, tab = '', item] = path.split('/');
-  const students = useLoad<Student[]>('/consultants/students');
-  return (
-    <Loaded from={students}>
-      {(list) => {
-        const student = list.find((s) => s.id === id);
-        if (!student) return <Empty title="این دانش‌آموز پیدا نشد"><a href="#/students">همه‌ی دانش‌آموزها</a></Empty>;
-        return (
-          <>
-            <a className="back" href="#/students">همه‌ی دانش‌آموزها</a>
-            <div className="title">
-              <h1>{student.name}</h1>
-              <a className="btn quiet" href={`#/chat/${id}`}>پیام بده</a>
-            </div>
-            <nav className="tabs" aria-label="بخش‌های دانش‌آموز">
-              {TABS.map(([key, name]) => (
-                <a key={key} href={`#/students/${id}${key && `/${key}`}`} aria-current={tab === key ? 'page' : undefined}>{name}</a>
-              ))}
-            </nav>
-            {tab === 'tests' ? <StudentTests id={id} item={item} /> : tab === 'progress' ? <ProgressView id={id} /> : <Planner id={id} />}
-          </>
-        );
-      }}
-    </Loaded>
-  );
-}
-
-// ---- weekly plan editor
-
-type Draft = { key: string; id?: string; bookId: string; lessonId: string; title: string; book: string; time: number; testCount: number; completed: boolean };
-type Drafts = Record<Day, Draft[]>;
-
-const toDrafts = (days: DayPlan[]) =>
-  Object.fromEntries(
-    days.map((d) => [d.day, d.tasks.map((t) => ({ key: t.id, id: t.id, bookId: t.book.id, lessonId: t.lesson.id, title: t.lesson.title, book: t.book.title, time: t.time, testCount: t.testCount, completed: t.completed }))]),
-  ) as Drafts;
-
-function Planner({ id }: { id: string }) {
-  const week = useLoad<DayPlan[]>(`/schedules/${id}`);
-  const curriculum = useLoad<Curriculum>('/curriculum');
-  return <Loaded from={week}>{(days) => <Loaded from={curriculum}>{(c) => <PlanEditor id={id} days={days} curriculum={c} />}</Loaded>}</Loaded>;
-}
-
-function PlanEditor({ id, days, curriculum }: { id: string; days: DayPlan[]; curriculum: Curriculum }) {
-  const [plan, setPlan] = useState(() => toDrafts(days));
-  const [changed, setChanged] = useState<Day[]>([]);
-  const [saved, setSaved] = useState(false);
-  const { busy, error, run } = useAction();
-  const update = (day: Day, tasks: Draft[]) => {
-    setPlan({ ...plan, [day]: tasks });
-    setChanged([...new Set([...changed, day])]);
-    setSaved(false);
-  };
-  const save = () =>
-    run(async () => {
-      const schedules = changed.map((day) => ({ day, tasks: plan[day].map(({ id, bookId, lessonId, time, testCount }) => ({ id, bookId, lessonId, time, testCount })) }));
-      setPlan(toDrafts(await api<DayPlan[]>('POST', '/schedules', { studentId: id, schedules })));
-      setChanged([]);
-      setSaved(true);
-    });
-  if (!curriculum.lessons.length) return <Empty title="هنوز درسی تعریف نشده">مدیر باید اول کتاب‌ها و درس‌ها را وارد کند.</Empty>;
-  return (
-    <>
-      <div className="sheet">
-        {DAYS.map((day) => (
-          <section key={day} className="row" aria-labelledby={day}>
-            <h2 id={day}>
-              {DAY_NAMES[day]}
-              {plan[day].length > 0 && <small>{minutes(plan[day].reduce((s, t) => s + t.time, 0))}</small>}
-            </h2>
-            <ul className="tasks">
-              {plan[day].map((t) => (
-                <li key={t.key} className={t.completed ? 'done' : undefined}>
-                  <span className="check">
-                    <i className={t.completed ? 'bubble on' : 'bubble'} role="img" aria-label={t.completed ? 'انجام‌شده' : 'انجام‌نشده'} />
-                    <span>
-                      <strong>{t.title}</strong>
-                      <small>{t.book}، {minutes(t.time)}{t.testCount > 0 && ` و ${fa(t.testCount)} تست`}</small>
-                    </span>
-                  </span>
-                  <button className="link" disabled={busy} aria-label={`حذف ${t.title} از ${DAY_NAMES[day]}`} onClick={() => update(day, plan[day].filter((x) => x !== t))}>حذف</button>
-                </li>
-              ))}
-            </ul>
-            <AddTask day={day} curriculum={curriculum} onAdd={(t) => update(day, [...plan[day], t])} />
-          </section>
-        ))}
-      </div>
-      <Alert>{error}</Alert>
-      <div className="save-bar" data-show={changed.length > 0 || saved}>
-        <span role="status">{changed.length ? `${changed.map((d) => DAY_NAMES[d]).join('، ')} تغییر کرده.` : saved ? 'برنامه ذخیره شد.' : ''}</span>
-        {changed.length > 0 && <button className="btn" disabled={busy} onClick={save}>ذخیره‌ی برنامه</button>}
-      </div>
-    </>
-  );
-}
-
-function AddTask({ day, curriculum, onAdd }: { day: Day; curriculum: Curriculum; onAdd: (task: Draft) => void }) {
-  const [open, setOpen] = useState(false);
-  const groups = useMemo(
-    () =>
-      curriculum.chapters
-        .map((c) => ({ ...c, book: curriculum.books.find((b) => b.id === c.bookId)!, lessons: curriculum.lessons.filter((l) => l.chapterId === c.id) }))
-        .filter((c) => c.lessons.length),
-    [curriculum],
-  );
-  if (!open) return <button className="link add" aria-label={`افزودن کار به ${DAY_NAMES[day]}`} onClick={() => setOpen(true)}>افزودن کار</button>;
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    const group = groups.find((g) => g.lessons.some((l) => l.id === data.get('lesson')))!;
-    const lesson = group.lessons.find((l) => l.id === data.get('lesson'))!;
-    onAdd({
-      key: crypto.randomUUID(),
-      bookId: group.book.id,
-      lessonId: lesson.id,
-      title: lesson.title,
-      book: group.book.title,
-      time: Math.min(1440, Math.max(1, toNumber(String(data.get('time'))))),
-      testCount: Math.min(1000, toNumber(String(data.get('tests')))),
-      completed: false,
-    });
-    setOpen(false);
-  };
-  return (
-    <form className="add-task" onSubmit={submit}>
-      <label>
-        درس
-        <select name="lesson" autoFocus>
-          {groups.map((g) => (
-            <optgroup key={g.id} label={`${g.book.title}: ${g.title}`}>{g.lessons.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}</optgroup>
-          ))}
+function Overview({home, me}:Page) {
+  const [q, set] = useState(''), [sort, choose] = useState('studyMinutes')
+  const list = home.students.filter((s:Row) => s.student.name.includes(q)).sort((a:Row, b:Row) => sort === 'name'?a.student.name.localeCompare(b.student.name, 'fa'):b[sort] - a[sort])
+  return <>
+    <div className="line">کد مشاور <Copy text={me.code}/></div>
+    {home.pending.map((u:Row) => <div className="row current" key={u._id}>درخواست {u.name}
+      <Action primary run={() => call('/requests/' + u._id, {accept: true})}>پذیرش</Action>
+      <Action run={() => call('/requests/' + u._id, {accept: false})}>رد درخواست</Action>
+    </div>)}
+    <div className="line">
+      <label>جست‌وجو<input type="search" value={q} onChange={e => set(e.target.value)}/></label>
+      <label>مرتب‌سازی
+        <select value={sort} onChange={e => choose(e.target.value)}>
+          <option value="studyMinutes">زمان مطالعه</option>
+          <option value="name">نام</option>
+          <option value="unread">پیام تازه</option>
         </select>
       </label>
-      <label>دقیقه<input name="time" inputMode="numeric" defaultValue="۹۰" /></label>
-      <label>تست<input name="tests" inputMode="numeric" defaultValue="۲۰" /></label>
-      <button className="btn small">اضافه کن</button>
-      <button type="button" className="link" onClick={() => setOpen(false)}>بی‌خیال</button>
-    </form>
-  );
+    </div>
+    {[true, false].map(flag => {
+      const group = list.filter((s:Row) => !!s.reasons.length === flag)
+      return group.length?<section key={String(flag)}>
+        <h2>{flag?'نیاز به پیگیری':'برنامهٔ این هفته'}</h2>
+        {group.map((s:Row) => <Summary key={s.student._id} s={s}/>)}
+      </section>:null
+    })}
+    {!list.length && <p>{q?'اسم کوتاه‌تری بنویس.':'کدت رو به دانش‌آموزها بده تا درخواست بفرستن.'}</p>}
+  </>
 }
 
-// ---- tests
-
-function StudentTests({ id, item }: { id: string; item?: string }) {
-  const tests = useLoad<Test[]>(`/tests/student/${id}`);
-  const base = `#/students/${id}/tests`;
-  return (
-    <Loaded from={tests}>
-      {(list) => {
-        if (item === 'new') return <NewTest studentId={id} onDone={() => { void tests.reload(); window.location.hash = base; }} back={base} />;
-        const open = list.find((t) => t.id === item);
-        if (open) return <Review test={open} back={base} />;
-        return (
-          <>
-            <a className="btn" href={`${base}/new`}>آزمون تازه</a>
-            {list.length ? <TestList tests={list} href={(t) => `${base}/${t.id}`} /> : <Empty title="هنوز آزمونی نساخته‌ای">چند سؤال چهارگزینه‌ای بنویس؛ نتیجه خودکار حساب می‌شود.</Empty>}
-          </>
-        );
-      }}
-    </Loaded>
-  );
+function Editor({p, t, rows, path, close}:{p:Page, t:Row, rows:Row[], path:string, close:()=>void}) {
+  const tests = useQuery<Row[]>(path.replace('/tasks', '/tests'))
+  const [v, set, clear] = useDraft<Row>(p.me._id, path + (t._id || t.date) + (p.arg || ''), t)
+  const recent = useQuery<Row[]>(path + range(shift(today(), -60), today()))
+  const change = (x:Row) => set({...v, ...x})
+  return <Form
+    save={async() => {
+      const {date, lesson, note, subtopic, test} = v
+      await call(path + (t._id?'/' + t._id:''), {
+        date,
+        lesson,
+        note,
+        subtopic: subtopic || null,
+        test: test || null,
+        order: v.order,
+        minutes: +v.minutes,
+        questionCount: +v.questionCount
+      }, t._id?'PATCH':'POST')
+      clear();
+      close()
+    }}>
+    <label>روز
+      <select autoFocus name="date" value={v.date} onChange={e => change({date: e.target.value})}>
+        {daysOf(week(t.date)).map(d => <option key={d} value={d}>{longDay(d)}</option>)}
+      </select>
+    </label>
+    <Lesson items={p.items} student={p.student} recent={recent || rows} value={v.lesson} set={lesson => change({lesson, subtopic: null})}/>
+    <label>ریزموضوع
+      <select value={v.subtopic || ''} onChange={e => change({subtopic: e.target.value})}>
+        <option value="">بدون ریزموضوع</option>
+        {p.items.filter(i => i.parent === v.lesson && !i.archived).map(i => <option key={i._id} value={i._id}>{i.title}</option>)}
+      </select>
+    </label>
+    <div className="line">
+      {['minutes', 'questionCount'].map((k, i) => <Num key={k} name={k} title={i?'تعداد تست':'دقیقه'} value={v[k]} set={x => change({[k]: x})}/>)}
+    </div>
+    <label>یادداشت<textarea value={v.note || ''} onChange={e => change({note: e.target.value})}/></label>
+    <label>آزمون مرتبط
+      <select value={v.test || ''} onChange={e => change({test: e.target.value})}>
+        <option value="">بدون آزمون</option>
+        {tests?.filter(t => t.state !== 'draft').map(t => <option key={t._id} value={t._id}>{t.title}</option>)}
+      </select>
+    </label>
+    <button className="primary">ذخیرهٔ برنامه</button>
+    <button type="button" onClick={() => {
+      clear();
+      close()
+    }}>لغو</button>
+  </Form>
 }
 
-type DraftQuestion = { key: string; question: string; options: string[]; correctAnswer: number };
-const blank = (): DraftQuestion => ({ key: crypto.randomUUID(), question: '', options: ['', '', '', ''], correctAnswer: 0 });
-
-function NewTest({ studentId, onDone, back }: { studentId: string; onDone: () => void; back: string }) {
-  const [title, setTitle] = useState('');
-  const [questions, setQuestions] = useState(() => [blank()]);
-  const { busy, error, run } = useAction();
-  const change = (i: number, part: Partial<DraftQuestion>) => setQuestions(questions.map((q, k) => (k === i ? { ...q, ...part } : q)));
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    void run(async () => {
-      await api('POST', '/tests', { title, studentId, questions: questions.map(({ question, options, correctAnswer }) => ({ question, options, correctAnswer })) });
-      onDone();
-    });
-  };
-  return (
-    <form onSubmit={submit}>
-      <a className="back" href={back}>همه‌ی آزمون‌ها</a>
-      <div className="field">
-        <label htmlFor="test-title">عنوان آزمون</label>
-        <input id="test-title" value={title} maxLength={160} required onChange={(e) => setTitle(e.target.value)} />
-      </div>
-      <p className="lead">بیضی کنار گزینه‌ی درست را پر کن.</p>
-      <div className="sheet">
-        {questions.map((q, i) => (
-          <fieldset key={q.key} className="row question">
-            <legend>سؤال {fa(i + 1)}</legend>
-            <textarea aria-label={`متن سؤال ${fa(i + 1)}`} rows={2} required maxLength={1000} value={q.question} onChange={(e) => change(i, { question: e.target.value })} />
-            {q.options.map((option, k) => (
-              <div key={k} className="check">
-                <label>
-                  <input type="radio" name={q.key} checked={q.correctAnswer === k} aria-label={`گزینه‌ی ${fa(k + 1)} درست است`} onChange={() => change(i, { correctAnswer: k })} />
-                  <i className="bubble" aria-hidden="true">{fa(k + 1)}</i>
-                </label>
-                <input aria-label={`گزینه‌ی ${fa(k + 1)}`} required maxLength={300} value={option} onChange={(e) => change(i, { options: q.options.map((o, n) => (n === k ? e.target.value : o)) })} />
-              </div>
-            ))}
-            {questions.length > 1 && <button type="button" className="link" onClick={() => setQuestions(questions.filter((x) => x !== q))}>حذف سؤال {fa(i + 1)}</button>}
-          </fieldset>
-        ))}
-      </div>
-      <Alert>{error}</Alert>
-      <div className="actions">
-        <button className="btn" disabled={busy}>ساختن آزمون</button>
-        <button type="button" className="btn quiet" disabled={questions.length >= 100} onClick={() => setQuestions([...questions, blank()])}>سؤال بعدی</button>
-      </div>
-    </form>
-  );
-}
-
-// ---- progress
-
-function ProgressView({ id }: { id: string }) {
-  const progress = useLoad<Progress>(`/progress/${id}`);
-  return (
-    <Loaded from={progress}>
-      {({ testStats: t, averageTestScore, totalCompletedBoxes, totalAssignedBoxes, tasks, recentDays }) => (
-        <>
-          <dl className="facts">
-            <div>
-              <dt>برنامه‌ی این هفته</dt>
-              <dd>{tasks.total ? `${fa(tasks.completed)} کار از ${fa(tasks.total)} کار انجام شده` : 'هنوز برنامه‌ای ندارد'}</dd>
-            </div>
-            <div>
-              <dt>آزمون‌ها</dt>
-              <dd>{averageTestScore === null ? 'هنوز آزمونی تحویل نداده' : `میانگین ${percent(averageTestScore)} در ${fa(t.submittedTests)} آزمون؛ ${fa(t.correctAnswers)} درست و ${fa(t.wrongAnswers)} غلط`}</dd>
-            </div>
-            <div>
-              <dt>مطالعه</dt>
-              <dd>{totalAssignedBoxes ? `${fa(totalCompletedBoxes)} باکس از ${fa(totalAssignedBoxes)} باکس خوانده شده` : 'هنوز مطالعه‌ای ثبت نکرده'}</dd>
-            </div>
-          </dl>
-          {recentDays.length > 0 && (
-            <>
-              <h2>باکس‌های روزهای اخیر</h2>
-              <ul className="days">
-                {[...recentDays].reverse().map((d) => (
-                  <li key={d.date}>
-                    <span>{longDay(d.date)}</span>
-                    <Bubbles filled={d.completedBoxes} total={d.totalBoxes} label={`${fa(d.completedBoxes)} از ${fa(d.totalBoxes)} باکس`} />
-                    <small>{fa(d.completedBoxes)} از {fa(d.totalBoxes)}</small>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </>
-      )}
-    </Loaded>
-  );
+export default function Consultant(p:Page) {
+  const [from, set] = useState(week(today())), [edit, open] = useState(p.arg?today():'')
+  const path = '/students/' + p.student._id + '/tasks', to = shift(from, 6)
+  const rows = useQuery<Row[]>(p.route === 'plan'?path + range(from, to):'')
+  const [copy, setCopy] = useState(uid)
+  const [day, select] = useState(today())
+  const choose = (date:string) => {
+    open('');
+    select(date)
+  }
+  if (p.route === 'overview') return <Overview {...p}/>
+  const move = (n:number) => {
+    set(shift(from, n));
+    choose(shift(day, n));
+    setCopy(uid())
+  }
+  return <>
+    <div className="line">
+      <button onClick={() => move(-7)}>هفتهٔ قبل</button>
+      {shortDate(from)} تا {shortDate(to)}
+      <button onClick={() => move(7)}>هفتهٔ بعد</button>
+      <Action
+        run={async() => {
+          if (confirm('کارهای هفتهٔ قبل به این هفته اضافه بشن؟')) {
+            await call(path + '/copy-week', {from: shift(from, -7), to: from, key: copy});
+            setCopy(uid())
+          }
+        }}>کپی هفتهٔ قبل
+      </Action>
+    </div>
+    {!rows?<Loading/>:<div className="planner">
+      <section aria-label="روزهای هفته" className="picker">
+        {daysOf(from).map((d, i) => {
+          const list = rows.filter(t => t.date === d)
+          return <button key={d} aria-label={longDay(d)} aria-pressed={day === d} onClick={() => choose(d)}>
+            <span>{longDay(d)}<small>{minutes(list.reduce((n, t) => n + t.minutes, 0))}</small></span>
+            <b>{'شیدسچپج'[i]}<br/>{shortDate(d).split(' ')[0]}</b>
+            <span>{list.map(t => <Bubble key={t._id} full={t.done}/>)}</span>
+          </button>
+        })}
+      </section>
+      {[day].map(d => {
+        const tasks = rows.filter(t => t.date === d), order = (tasks.at(-1)?.order ?? 0) + 10
+        return <section key={d} aria-label={longDay(d)}>
+          <div className="row">
+            <h3>{longDay(d)}<small>{minutes(tasks.reduce((n, t) => n + t.minutes, 0))}</small></h3>
+            {edit !== d && <button className="primary" onClick={() => open(d)}>افزودن کار</button>}
+          </div>
+          {edit === d && <Editor
+            t={{date: d, order, lesson: p.arg || '', minutes: 45, questionCount: 10, note: p.arg?'مرور':''}}
+            rows={rows}
+            path={path}
+            p={p}
+            close={() => open('')}/>}
+          {tasks.map((t, i) => {
+            const url = path + '/' + t._id
+            return <article key={t._id} aria-label={p.items.find(x => x._id === t.lesson)?.title}>
+              {edit === t._id?<Editor t={t} p={p} rows={rows} path={path} close={() => open('')}/>:<>
+                <button onClick={() => open(t._id)}><Bubble full={t.done}/>{p.items.find(x => x._id === t.lesson)?.title}</button>
+                <small>{minutes(t.minutes)} · {fa(t.questionCount)} تست</small>
+                <p>{t.note}</p>
+                {t.recorded && <strong>{t.done?'انجام شد':'ناتمام'} · {fa(t.correct)} درست و {fa(t.wrong)} غلط</strong>}
+                <div className="tools">
+                  <button onClick={() => open(t._id)}>ویرایش</button>
+                  <Action
+                    disabled={!i}
+                    run={async() => {
+                      const sorted = tasks.slice();
+                      sorted.splice(i, 1);
+                      sorted.splice(i - 1, 0, t)
+                      for (const [j, row] of sorted.entries()) if (row.order !== j * 10) await call(path + '/' + row._id, {order: j * 10}, 'PATCH')
+                    }}>بالاتر
+                  </Action>
+                  <Action run={() => call(url + '/duplicate', {date: d, order})}>تکرار</Action>
+                  <Action
+                    run={async() => {
+                      if (confirm(t.recorded?'نتیجهٔ ثبت‌شده هم پاک می‌شه. حذف بشه؟':'این کار حذف بشه؟')) await call(url + (t.recorded?'?force=true':''), undefined, 'DELETE')
+                    }}>حذف
+                  </Action>
+                </div>
+              </>}
+            </article>
+          })}
+        </section>
+      })}
+    </div>}
+  </>
 }
