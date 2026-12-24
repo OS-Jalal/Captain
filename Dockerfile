@@ -1,21 +1,13 @@
-FROM node:24-slim AS build
-WORKDIR /app
-COPY package*.json ./
-COPY server/package.json server/
-COPY web/package.json web/
-RUN npm ci --ignore-scripts
-COPY . .
-RUN npm run build
-
 FROM node:24-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package*.json ./
 COPY server/package.json server/
+COPY shared/package.json shared/
 COPY web/package.json web/
-RUN npm ci --omit=dev --ignore-scripts --workspace server
+RUN npm ci --omit=dev --ignore-scripts --workspace server --workspace shared
 COPY server server
-COPY --from=build /app/web/dist web/dist
+COPY shared shared
 USER node
 EXPOSE 3000
-CMD ["node", "server/src/index.js"]
+CMD ["node", "server/src/index.ts"]

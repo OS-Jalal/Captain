@@ -1,0 +1,121 @@
+import type { Service } from './core.ts';
+import bcrypt from 'bcryptjs';
+import type { DTO } from '@captain/shared';
+import { User, Audit, Chat, trusted } from './models.ts';
+import { audit, need, fail, type Route } from './core.ts';
+import { temporary, publicUser, revoke, random } from './sessions.ts';
+const consultant = { role: 'consultant', disabled: false, status: 'active' } as const;
+
+async function lookup(code: string) {
+  return need(await User.findOne({ ...consultant, code }));
+}
+
+async function register(role: 'consultant' | 'student', d: DTO['consultant'], owner?: string) {
+  const u = await User.create({
+    ...d,
+    role,
+    status: 'pending',
+    password: await bcrypt.hash(d.password, 12),
+    code: owner ? undefined : random().slice(0, 12).toUpperCase(),
+    consultant: owner
+  });
+  await audit('register', u.id);
+  return publicUser(u);
+}
+
+const lookupName: Service<'lookup'> = async (_, d) => ({ name: (await lookup(d.code)).name });
+
+const registerConsultant: Service<'consultant'> = (_, d) => register('consultant', d);
+
+const registerStudent: Service<'student'> = async (_, { code, ...d }) => register('student', d, (await lookup(code))._id);
+
+const requestConsultant: Service<'lookup'> = async ({ user: u }, d) => {
+  if (u.role !== 'student') fail('NOT_FOUND', 404);
+  if (u.status !== 'declined') fail();
+  u.consultant = (await lookup(d.code))._id;
+  u.status = 'pending';
+  await u.save();
+  return publicUser(u);
+};
+
+const decide: Service<'decision'> = async (c, d) => {
+  const u = need(await User.findOne({ _id: c.id, role: 'student', consultant: c.user.id, status: 'pending' }));
+  if (d.accept) {
+    u.chat = (await Chat.create({ student: u.id, consultant: c.user.id }))._id;
+    u.status = 'active';
+  } else {
+    u.status = 'declined';
+    u.consultant = undefined;
+  }
+  await u.save();
+  await audit(u.status, c.user.id, u.id);
+  c.notify([u._id]);
+  return publicUser(u);
+};
+
+const listUsers: Service<'users'> = async (_, { q, page, disabled, ...filters }) => {
+  const rx = q && new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  const query = { ...filters, ...disabled && { disabled: disabled === 'true' }, ...rx && { $or: [{ username: rx }, { name: rx }] } };
+  return {
+    total: await User.countDocuments(query),
+    users: (await User.find(query).sort('_id').skip((page - 1) * 50).limit(50)).map(publicUser)
+  };
+};
+
+const listAudit: Service<'page'> = (_, d) => Audit.find().sort('-_id').skip((d.page - 1) * 50).limit(50);
+
+const approve: Service<'empty'> = async c => {
+  const u = need(await User.findOneAndUpdate({ _id: c.id, role: 'consultant', status: 'pending' }, { status: 'active' }, { returnDocument: 'after' }));
+  await audit('approve', c.user.id, c.id);
+  return publicUser(u);
+};
+
+const disable: Service<'disable'> = async (c, d) => {
+  const u = need(await User.findById(c.id));
+  if (u.id === c.user.id) fail();
+  if (d.disabled && u.role === 'consultant' && await User.exists({ consultant: u.id })) fail('HAS_STUDENTS');
+  u.disabled = d.disabled;
+  if (u.disabled) u.version++;
+  await u.save();
+  if (u.disabled) await revoke(c, { user: c.id });
+  await audit(d.disabled ? 'disable' : 'enable', c.user.id, c.id);
+};
+
+const reset: Service<'empty'> = async c => {
+  const u = need(await User.findById(c.id)), password = temporary(u.username);
+  u.password = await bcrypt.hash(password, 12);
+  u.version++;
+  u.forced = true;
+  await u.save();
+  await revoke(c, { user: c.id });
+  await audit('reset', c.user.id, u.id);
+  return { password };
+};
+
+const transfer: Service<'transfer'> = async (c, d) => {
+  need(await User.exists({ ...consultant, _id: d.consultant }));
+  const users = await User.find({ _id: trusted({ $in: d.students }), role: 'student' });
+  if (users.length !== d.students.length) fail('NOT_FOUND', 404);
+  for (const u of users) {
+    if (u.consultant === d.consultant) continue;
+    if (u.status === 'active') u.chat = (await Chat.create({ student: u.id, consultant: d.consultant }))._id;
+    else u.status = 'pending';
+    u.consultant = d.consultant;
+    await u.save();
+    await audit('transfer', c.user.id, u.id);
+  }
+};
+
+export function accounts(route: Route) {
+  route('get', '/lookup', 'public', 'lookup', lookupName);
+  route('post', '/register/consultant', 'public', 'consultant', registerConsultant);
+  route('post', '/register/student', 'public', 'student', registerStudent);
+  route('post', '/request', 'self', 'lookup', requestConsultant);
+  route('post', '/requests/:id', 'consultant', 'decision', decide);
+  route('get', '/admin/users', 'admin', 'users', listUsers);
+  route('get', '/admin/audit', 'admin', 'page', listAudit);
+  route('post', '/admin/users/:id/approve', 'admin', 'empty', approve);
+  route('post', '/admin/users/:id/disable', 'admin', 'disable', disable);
+  route('post', '/admin/users/:id/reset', 'admin', 'empty', reset);
+  route('post', '/admin/transfer', 'admin', 'transfer', transfer);
+}
