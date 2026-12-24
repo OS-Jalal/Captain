@@ -137,6 +137,7 @@ try {
   await see(student);
   await shot('students');
   await page.getByRole('link', { name: new RegExp(student) }).click();
+  await button('افزودن کار به جمعه').waitFor();
   const before = await page.locator('.tasks > li').count();
   await button('افزودن کار به جمعه').click();
   await page.locator('.add-task select').selectOption({ label: 'معادلات مثلثاتی' });
