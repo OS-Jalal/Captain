@@ -1,127 +1,149 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { api, explain } from './api';
-import { fa } from './format';
+import {useEffect, useState, type ReactNode} from 'react'
+import {describe, report, type Row} from './api'
+import {fa, toNumber, longDay} from './format'
+import {shift, today, week} from '@captain/shared'
 
-export function useHash() {
-  const read = () => window.location.hash.replace(/^#\/?/, '');
-  const [hash, setHash] = useState(read);
+export function Action({
+  run,
+  children,
+  primary=false,
+  label,
+  disabled=false}:{run:()=>Promise<any>, children:ReactNode, primary?:boolean, label?:string, disabled?:boolean
+}) {
+  const [busy, set] = useState(false)
+  return <button
+    type="button"
+    aria-label={label}
+    disabled={disabled || busy}
+    className={primary?'primary':''}
+    onClick={async() => {
+      set(true);
+      try {await run()}catch(e) {report(e)}finally {set(false)}
+    }}>
+    {busy?<Loading/>:children}
+  </button>
+}
+
+export function Form({save, children}:{save:(v:Row, f:HTMLFormElement)=>Promise<any>, children:ReactNode}) {
+  const [busy, set] = useState(false), [error, show] = useState('')
+  return <form
+    noValidate
+    onSubmit={async e => {
+      e.preventDefault()
+      const f = e.currentTarget
+      if (busy) return
+      f.querySelectorAll('.error').forEach(x => x.remove())
+      show('');
+      set(true)
+      try {await save(Object.fromEntries(new FormData(f)), f)}
+ catch(e:any) {
+        const fields = Array.isArray(e.fields)?e.fields:[{field: ({
+          PASSWORD_WRONG: 'current',
+          PASSWORD_USERNAME: 'password',
+          USERNAME_TAKEN: 'username',
+          COUNT: 'wrong',
+          NOT_FOUND: 'code'
+        } as Row)[e.code]}]
+        let first:HTMLElement|undefined
+        for (const field of new Set<string>(fields.map((issue:Row) => issue.field))) {
+          if (!field) continue
+          const el = f.elements.namedItem(field)
+          if (el instanceof  HTMLElement) {
+            first ??= el
+            const msg = document.createElement('small');
+            msg.className = 'error'
+            msg.textContent = e.code === 'INVALID'?({
+              password: 'حداقل ۸ نویسه با حروف بزرگ و کوچک انگلیسی و عدد',
+              username: '۳ تا ۳۰ حرف انگلیسی، عدد، نقطه یا زیرخط',
+              minutes: 'زمان مثبت وارد کن'
+            } as Row)[field] || 'این قسمت رو کامل و درست وارد کن.':describe(e)
+            msg.setAttribute('role', 'alert');
+            el.after(msg)
+          }
+        }
+        if (!first) show(describe(e))
+        requestAnimationFrame(() => (first || f.querySelector('input,textarea,select') as HTMLElement)?.focus())
+      }finally {set(false)}
+    }}>
+    <fieldset disabled={busy}>{children}{error && <p role="alert">{error}</p>}</fieldset>
+  </form>
+}
+
+export function Bubble({full=false, partial=false}:{full?:boolean, partial?:boolean}) {
+  return <i aria-hidden className={'bubble ' + (full?'full':partial?'partial':'')}/>
+}
+
+export const Loading = () => <span role="status" aria-label="در حال دریافت" className="loading"><Bubble full/></span>
+
+export const daysOf = (date=week(today())) => Array.from({length: 7}, (_, i) => shift(date, i))
+
+export function Strip({tasks, timer}:{tasks:Row[], timer?:Row}) {
+  return <span className="strip" aria-label="برنامهٔ این هفته">
+    {daysOf().map((d, i) => <span key={d} title={longDay(d)} className={d === today()?'current':''}>
+      {'شیدسچپج'[i]}
+      <span>{tasks.filter(t => t.date === d).map(t => <Bubble key={t._id} full={t.done} partial={timer?.task === t._id}/>)}</span>
+    </span>)}
+  </span>
+}
+
+export function Num({title, name, value, set}:{title:string, name:string, value:number|string, set:(n:number|string)=>void}) {
+  return <label>
+    {title}
+    <input inputMode="numeric" name={name} value={value === ''?'':fa(+value)} onChange={e => set(e.target.value?toNumber(e.target.value):'')}/>
+  </label>
+}
+
+export function useTime() {
+  const [now, set] = useState(Date.now)
   useEffect(() => {
-    const update = () => setHash(read());
-    window.addEventListener('hashchange', update);
-    return () => window.removeEventListener('hashchange', update);
-  }, []);
-  return hash;
+    const t = setInterval(() => set(Date.now()), 1000);
+    return () => clearInterval(t)
+  }, [])
+  return now
 }
 
-export function useLoad<T>(path: string) {
-  const [state, setState] = useState<{ path: string; data?: T; error?: string }>({ path });
-  const latest = useRef(path);
-  latest.current = path;
-  const reload = useCallback(async () => {
-    try {
-      const data = await api<T>('GET', path);
-      if (latest.current === path) setState({ path, data });
-    } catch (e) {
-      if (latest.current === path) setState({ path, error: explain(e) });
+export function duration(ms:number) {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => fa(n).padStart(2, '۰')).join(':')
+}
+
+export function Copy({text}:{text:string}) {
+  const [done, set] = useState(false)
+  return <span>
+    <bdi>{text}</bdi>
+    <Action run={async() => {
+      await navigator.clipboard.writeText(text);
+      set(true)
+    }}>{done?'کپی شد':'کپی'}</Action>
+  </span>
+}
+
+export function Lesson({items, student, recent, value, set}:{items:Row[], student:Row, recent:Row[], value:string, set:(v:string)=>void}) {
+  const [q, search] = useState(''), [all, toggle] = useState(false)
+  const byId = Object.fromEntries(items.map(i => [i._id, i]))
+  const list = items.filter(i => i.level === 'lesson').map(i => {
+    const path = [i]
+    while (byId[path.at(-1)!.parent]) path.push(byId[path.at(-1)!.parent])
+    const title = path.slice(0, 3).reverse().map(x => x.title).join(' · ')
+    const match = (!student.gradeNumber || +path[3]?.title === student.gradeNumber) && (!student.major || path[4]?.title.includes(({Mathematics: 'ریاضی', Experimental: 'تجربی', Humanities: 'انسانی'} as Row)[student.major]))
+    return {
+      ...i,
+      _id: i._id,
+      title,
+      show: !path.some(x => x.archived) && (all || match) && title.includes(q),
+      rank: recent.findLastIndex(t => t.lesson === i._id)
     }
-  }, [path]);
-  useEffect(() => void reload(), [reload]);
-  const setData = useCallback((data: T) => setState({ path, data }), [path]);
-  const current = state.path === path ? state : { path };
-  return { data: current.data, error: current.error, reload, setData };
-}
-
-/** Runs an action, blocks a second click meanwhile, and keeps its error text. */
-export function useAction() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-      return true;
-    } catch (e) {
-      setError(explain(e));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { busy, error, run, setError };
-}
-
-export const Alert = ({ children }: { children?: ReactNode }) => (children ? <p className="alert" role="alert">{children}</p> : null);
-export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => (
-  <div className="empty">
-    <strong>{title}</strong>
-    {children && <p>{children}</p>}
-  </div>
-);
-
-export function Loaded<T>({ from, children }: { from: { data?: T; error?: string; reload: () => void }; children: (data: T) => ReactNode }) {
-  if (from.error)
-    return (
-      <div className="empty">
-        <Alert>{from.error}</Alert>
-        <button className="btn quiet" onClick={from.reload}>دوباره امتحان کن</button>
-      </div>
-    );
-  if (from.data === undefined) return <p className="loading" role="status">در حال آماده‌سازی…</p>;
-  return <>{children(from.data)}</>;
-}
-
-export function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string, hintId?: string) => ReactNode }) {
-  const id = useId();
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      {children(id, hint && `${id}-hint`)}
-      {hint && <small id={`${id}-hint`}>{hint}</small>}
-    </div>
-  );
-}
-
-/** A row of answer-sheet bubbles; the filled ones show how much is done. */
-export function Bubbles({ filled, total, label }: { filled: number; total: number; label: string }) {
-  if (total > 12) {
-    return (
-      <span className="meter" role="img" aria-label={label}>
-        <span style={{ inlineSize: `${Math.min(100, (filled / total) * 100)}%` }} />
-      </span>
-    );
-  }
-  return (
-    <span className="bubbles" role="img" aria-label={label}>
-      {Array.from({ length: total }, (_, i) => (
-        <i key={i} className={i < filled ? 'bubble on' : 'bubble'} />
-      ))}
-    </span>
-  );
-}
-
-export function Stepper({ value, min = 0, max, label, onChange }: { value: number; min?: number; max: number; label: string; onChange: (value: number) => void }) {
-  return (
-    <span className="stepper" role="group" aria-label={label}>
-      <button type="button" aria-label={`یکی کمتر، ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
-      <output>{fa(value)}</output>
-      <button type="button" aria-label={`یکی بیشتر، ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
-    </span>
-  );
-}
-
-export function ConfirmDialog({ title, children, action, busy, onConfirm, onClose }: { title: string; children: ReactNode; action: string; busy?: boolean; onConfirm: () => void; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const id = useId();
-  useEffect(() => ref.current?.showModal(), []);
-  return (
-    <dialog ref={ref} aria-labelledby={id} onClose={onClose}>
-      <h2 id={id}>{title}</h2>
-      {children}
-      <div className="actions">
-        <button className="btn" disabled={busy} onClick={onConfirm}>{action}</button>
-        <button className="btn quiet" onClick={onClose}>برگشت</button>
-      </div>
-    </dialog>
-  );
+  }).sort((a, b) => b.rank - a.rank)
+  return <>
+    <label>جست‌وجوی درس<input type="search" value={q} onChange={e => search(e.target.value)}/></label>
+    <label className="line">
+      <input type="checkbox" checked={all} onChange={() => toggle(!all)}/>همهٔ پایه‌ها و رشته‌ها
+    </label>
+    <label>درس
+      <select name="lesson" value={value || ''} onChange={e => set(e.target.value)}>
+        <option value="">انتخاب درس</option>
+        {list.filter(i => i.show || i._id === value).map(i => <option key={i._id} value={i._id}>{i.title}</option>)}
+      </select>
+    </label>
+  </>
 }

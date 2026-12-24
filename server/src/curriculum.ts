@@ -50,15 +50,20 @@ const updateItem: Service<'updateItem'> = async (c, d) => {
   return updated;
 };
 
-const deleteItem: Service<'empty'> = async c => {
-  await locked(itemKeys(c.id), async () => {
+const usage = async (c: { id: string }) => {
     const id = c.id;
     need(await Item.exists({ _id: id }));
-    const fields = {
+    return {
       children: await Item.countDocuments({ parent: id }),
       tasks: await Task.countDocuments({ $or: [{ lesson: id }, { subtopic: id }] }),
       tests: await Exam.countDocuments({ lesson: id })
     };
+};
+
+const deleteItem: Service<'empty'> = async c => {
+  await locked(itemKeys(c.id), async () => {
+    const id = c.id;
+    const fields = await usage(c);
     if (Object.values(fields).some(Boolean)) fail('IN_USE', 409, fields);
     await Item.deleteOne({ _id: id });
   });
@@ -66,6 +71,7 @@ const deleteItem: Service<'empty'> = async c => {
 };
 
 export function curriculum(route: Route) {
+  route('get', '/curriculum/:id/usage', 'admin', 'empty', usage);
   route('get', '/curriculum', 'self', 'empty', listItems);
   route('post', '/curriculum', 'admin', 'item', createItem);
   route('patch', '/curriculum/:id', 'admin', 'updateItem', updateItem);

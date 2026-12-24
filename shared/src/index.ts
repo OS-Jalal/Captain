@@ -1,4 +1,6 @@
 import { z } from 'zod';
+// The web client runs under a strict CSP. Skip Zod's dynamic code probe.
+if (typeof globalThis === 'object' && 'document' in globalThis) z.config({ jitless: true });
 import { sessionMinutes } from './rules.ts';
 export * from './rules.ts';
 import { days, week } from './logic.ts';
@@ -56,6 +58,7 @@ export const schemas = {
   consultant: obj(profile).refine(validRegistration, usernameIssue),
   student: obj({ ...profile, code }).refine(validRegistration, usernameIssue),
   lookup: obj({ code }),
+  rename: obj({ name: profile.name }),
   change: obj({ current: z.string().min(1).max(200), password }),
   decision: obj({ accept: z.boolean() }),
   users: obj({

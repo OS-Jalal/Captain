@@ -28,6 +28,12 @@ async function register(role: 'consultant' | 'student', d: DTO['consultant'], ow
   return publicUser(u);
 }
 
+const rename: Service<'rename'> = async (c, data) => {
+  const user = need(await User.findByIdAndUpdate(c.user.id, { name: data.name }, { returnDocument: 'after' }));
+  await audit('rename', user.id);
+  return publicUser(user);
+};
+
 const lookupName: Service<'lookup'> = async (_, d) => ({ name: (await lookup(d.code)).name });
 
 const registerConsultant: Service<'consultant'> = (_, d) => register('consultant', d);
@@ -120,6 +126,7 @@ const transfer: Service<'transfer'> = async (c, d) => {
 };
 
 export function accounts(route: Route) {
+  route('patch', '/me', 'self', 'rename', rename);
   route('get', '/lookup', 'public', 'lookup', lookupName);
   route('post', '/register/consultant', 'public', 'consultant', registerConsultant);
   route('post', '/register/student', 'public', 'student', registerStudent);

@@ -21,7 +21,7 @@
     "start": "npm start -w server",
     "seed": "npm run seed -w server",
     "create-admin": "npm run create-admin -w server",
-    "test": "npm test -w shared -w server",
-    "typecheck": "npm run typecheck -w shared -w server"
+    "test": "npm test -w shared -w server -w web",
+    "typecheck": "npm run typecheck -w shared -w server -w web"
   }
 }

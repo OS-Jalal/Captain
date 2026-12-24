@@ -14,7 +14,7 @@ Errors have `{code,message,fields?}`. Translate by code from `codes`. HTTP 400 c
 
 Profile contains `{username,name,password,phone?,gender?,major?,gradeNumber?,branch?}`. Usernames use 3–30 lowercase letters, digits, dot or underscore and are normalized to lowercase. Passwords require 8 or more characters, at most 72 UTF-8 bytes, uppercase and lowercase Latin letters and a digit. They must exclude the username regardless of case. Gender is male or female. Major is Mathematics, Experimental or Humanities. Grade is 10, 11 or 12.
 
-User is `{_id,username,name,role,status,disabled,forced,code?,consultant?,chat?,lastActivity?,createdAt,updatedAt}` plus supplied optional profile fields. Role is admin, consultant or student. Status is pending, active or declined. The consultant code belongs to consultants. The chat ID points to the current thread. Registration returns a pending user. Call login separately. A forced login allows only me, password and logout until a different password is saved.
+User is `{_id,username,name,role,status,disabled,forced,code?,consultant?,chat?,lastActivity?,createdAt,updatedAt}` plus supplied optional profile fields. Role is admin, consultant or student. Status is pending, active or declined. The consultant code belongs to consultants. The chat ID points to the current thread. Registration returns a pending user. Call login separately. A forced login allows only GET /me, password and logout until a different password is saved.
 
 | Method and path | Access | Input | Response |
 |---|---|---|---|
@@ -24,6 +24,7 @@ User is `{_id,username,name,role,status,disabled,forced,code?,consultant?,chat?,
 | POST /register/student | Public | Profile plus code | User |
 | POST /login | Public | {username,password} | User and new cookie |
 | GET /me | Self | – | User |
+| PATCH /me | Self | {name} | User with updated display name (1–80 trimmed characters) |
 | POST /password | Self | {current,password} | User and new cookie, invalidates all previous sessions |
 | GET /sessions | Self | – | Array of {_id,device,created,expires,current} |
 | DELETE /sessions/:id | Self | – | OK |
@@ -47,6 +48,7 @@ Item is `{_id,level,title,parent?,archived}`. Levels in order are category, grad
 | Method and path | Access | Input | Response |
 |---|---|---|---|
 | GET /curriculum | Any active role | – | Item[] including archived |
+| GET /curriculum/:id/usage | Admin | – | {children,tasks,tests} direct reference counts, including archived children |
 | POST /curriculum | Admin | {level,title,parent?} | Item |
 | PATCH /curriculum/:id | Admin | {title?,parent?,archived?} | Item |
 | DELETE /curriculum/:id | Admin | – | OK or IN_USE with fields {children,tasks,tests} |

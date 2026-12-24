@@ -1,124 +1,147 @@
-import { useState } from 'react';
-import { api } from '../api';
-import { DAY_NAMES, fa, isoDay, longDay, minutes, today, toNumber } from '../format';
-import type { DayPlan, StudyDay, Task, User } from '../types';
-import { Alert, Empty, Loaded, Stepper, useAction, useLoad } from '../ui';
+import {useState} from 'react'
+import {elapsed, week, today, shift} from '@captain/shared'
+import {call, range, useQuery, useDraft, type Row, type Page} from '../api'
+import {Action, Bubble, daysOf, Form, Num, Loading, duration, useTime} from '../ui'
+import {fa, minutes, longDay, shortDate} from '../format'
 
-export function WeekPage({ user }: { user: User }) {
-  const week = useLoad<DayPlan[]>(`/schedules/${user.id}`);
-  return (
-    <>
-      <h1>برنامه‌ی هفته</h1>
-      <Loaded from={week}>{(days) => <Week days={days} onChange={week.setData} />}</Loaded>
-    </>
-  );
+function Timer({timer, end}:{timer:Row, end:()=>void}) {
+  const now = useTime()
+  return <div className="line timer">
+    <bdi>{duration(elapsed(timer.ms, timer.since, now))}</bdi>
+    <Action run={() => call('/timer/' + (timer.since?'pause':'resume'), {})}>{timer.since?'مکث':'ادامه'}</Action>
+    <Action primary run={async() => {
+      await call('/timer/finish', {});
+      end()
+    }}>پایان و ثبت نتیجه</Action>
+    <Action run={async() => {if (confirm('زمان این مطالعه پاک بشه؟')) await call('/timer/discard', {})}}>لغو</Action>
+  </div>
 }
 
-function Week({ days, onChange }: { days: DayPlan[]; onChange: (days: DayPlan[]) => void }) {
-  const tasks = days.flatMap((d) => d.tasks);
-  if (!tasks.length) return <Empty title="هنوز برنامه‌ای نداری">وقتی مشاورت برنامه را بچیند، همین‌جا می‌بینی. می‌توانی از بخش گفتگو به او پیام بدهی.</Empty>;
-  const done = tasks.filter((t) => t.completed);
-  const left = tasks.filter((t) => !t.completed).reduce((sum, t) => sum + t.time, 0);
-  return (
-    <>
-      <p className="lead">
-        {left ? `${fa(done.length)} کار از ${fa(tasks.length)} کار را انجام داده‌ای. ${minutes(left)} دیگر مانده.` : 'همه‌ی کارهای این هفته را انجام داده‌ای.'}
-      </p>
-      <div className="sheet">
-        {days.map((d) => (
-          <section key={d.day} className={d.day === today() ? 'row today' : 'row'} aria-labelledby={d.day}>
-            <h2 id={d.day}>
-              {DAY_NAMES[d.day]}
-              {d.day === today() && <small>امروز</small>}
-            </h2>
-            {d.tasks.length ? (
-              <ul className="tasks">{d.tasks.map((t) => <TaskRow key={t.id} task={t} scheduleId={d.id!} onChange={onChange} />)}</ul>
-            ) : (
-              <p className="none">کاری برای این روز نیست.</p>
-            )}
-          </section>
-        ))}
+function Task({t, page, open, toggle}:{t:Row, page:Page, open:boolean, toggle:()=>void}) {
+  const {me, home, items} = page
+  const path = '/students/' + me._id + '/tasks/' + t._id + '/result'
+  const [pending, set] = useState<boolean>(), [v, edit, clear] = useDraft<Row>(me._id, t._id, {})
+  const done = pending ?? t.done, running = home.timer?.task === t._id
+  const item = items.find(i => i._id === t.lesson)
+  const book = items.find(i => i._id === items.find(i => i._id === item?.parent)?.parent)
+  const start = async() => {
+    await call('/timer/start', {task: t._id})
+    if (page.route === 'week') location.hash = 'home'
+  }
+  return <article aria-label={item?.title}>
+    <div className="task">
+      <Action
+        label={(done?'برگرداندن ':'انجام شد ') + item?.title}
+        run={async() => {
+          set(!done)
+          try {await call(path, {done: !done, correct: t.correct, wrong: t.wrong}, 'PUT')}finally {set(undefined)}
+        }}>
+        <Bubble full={done} partial={running}/>
+      </Action>
+      <button aria-expanded={open} onClick={toggle}>
+        <span>{item?.title}<small>{book?.title}{running?' · در حال مطالعه':done?' · انجام شد':''}</small></span>
+        <small>{minutes(t.minutes)}{t.questionCount?' · ' + fa(t.questionCount) + ' تست':''}</small>
+      </button>
+    </div>
+    {open && <section className="detail">
+      <p>{t.note || 'یادداشتی نداری.'}</p>
+      <div className="line">
+        {!home.timer && <Action run={start}>شروع مطالعه</Action>}
+        <a href={'#chat/' + t._id}>از مشاور بپرس</a>
+        {t.test && <a href={'#tests/' + t.test}>باز کردن آزمون</a>}
       </div>
-    </>
-  );
-}
-
-function TaskRow({ task, scheduleId, onChange }: { task: Task; scheduleId: string; onChange: (days: DayPlan[]) => void }) {
-  const { busy, error, run } = useAction();
-  const [counts, setCounts] = useState([task.correctAnswers, task.wrongAnswers]);
-  const changed = counts[0] !== task.correctAnswers || counts[1] !== task.wrongAnswers;
-  const save = (completed: boolean) =>
-    run(async () => onChange(await api('PUT', '/schedules/update-task', { scheduleId, taskId: task.id, completed, correctAnswers: counts[0], wrongAnswers: counts[1] })));
-  return (
-    <li className={task.completed ? 'done' : undefined}>
-      <label className="check">
-        <input type="checkbox" checked={task.completed} disabled={busy} onChange={(e) => save(e.target.checked)} />
-        <i className="bubble" aria-hidden="true" />
-        <span>
-          <strong>{task.lesson.title}</strong>
-          <small>{task.book.title}، {minutes(task.time)}{task.testCount > 0 && ` و ${fa(task.testCount)} تست`}</small>
-        </span>
-      </label>
-      {task.testCount > 0 && (
-        <form className="counts" onSubmit={(e) => { e.preventDefault(); void save(task.completed); }}>
-          {['درست', 'غلط'].map((name, i) => (
-            <label key={name}>
-              {name}
-              <input inputMode="numeric" value={fa(counts[i])} onFocus={(e) => e.target.select()} onChange={(e) => setCounts(counts.map((c, k) => (k === i ? Math.min(1000, toNumber(e.target.value)) : c)))} />
-            </label>
-          ))}
-          {changed && <button className="btn small" disabled={busy}>ثبت نتیجه</button>}
-        </form>
-      )}
-      <Alert>{error}</Alert>
-    </li>
-  );
-}
-
-export function StudyPage() {
-  const days = useLoad<StudyDay[]>('/daily-study');
-  return (
-    <>
-      <h1>مطالعه‌ی روزانه</h1>
-      <p className="lead">برای هر روز تعداد باکس‌ها را مشخص کن و هر باکسی را که خواندی پر کن.</p>
-      <Loaded from={days}>
-        {(list) => {
-          const recent = Array.from({ length: 7 }, (_, i) => isoDay(-i));
-          const update = (day: StudyDay) => days.setData([...list.filter((d) => d.date !== day.date), day]);
-          return (
-            <div className="sheet">
-              {recent.map((date, i) => (
-                <StudyRow key={date} isToday={i === 0} day={list.find((d) => d.date === date) ?? { date, completedBoxes: 0, totalBoxes: 0 }} onSaved={update} />
-              ))}
-            </div>
-          );
-        }}
-      </Loaded>
-    </>
-  );
-}
-
-function StudyRow({ day, isToday, onSaved }: { day: StudyDay; isToday: boolean; onSaved: (day: StudyDay) => void }) {
-  const { busy, error, run } = useAction();
-  const save = (completedBoxes: number, totalBoxes: number) =>
-    run(async () => onSaved(await api('PUT', '/daily-study', { date: day.date, completedBoxes: Math.min(completedBoxes, totalBoxes), totalBoxes })));
-  return (
-    <section className={isToday ? 'row today' : 'row'} aria-label={longDay(day.date)}>
-      <h2>
-        {longDay(day.date)}
-        {isToday && <small>امروز</small>}
-      </h2>
-      <div className="study">
-        <div className="bubbles big">
-          {Array.from({ length: day.totalBoxes }, (_, i) => {
-            const on = i < day.completedBoxes;
-            return <button key={i} disabled={busy} className={on ? 'bubble on' : 'bubble'} aria-pressed={on} aria-label={`باکس ${fa(i + 1)}`} onClick={() => save(on && i + 1 === day.completedBoxes ? i : i + 1, day.totalBoxes)} />;
-          })}
-          {!day.totalBoxes && <span className="none">باکسی ثبت نشده.</span>}
+      <Form save={async() => {
+          await call(path, {done: true, correct: +(v.correct ?? t.correct), wrong: +(v.wrong ?? t.wrong)}, 'PUT');
+          clear();
+          toggle()
+        }}>
+        <div className="line">
+          {['correct', 'wrong'].map((k, i) => <Num key={k} title={i?'غلط':'درست'} name={k} value={v[k] ?? t[k]} set={n => edit({...v, [k]: n})}/>)}
+          <button className="primary">ثبت نتیجه</button>
         </div>
-        <Stepper label="تعداد باکس‌ها" value={day.totalBoxes} max={24} onChange={(total) => save(day.completedBoxes, total)} />
+      </Form>
+    </section>}
+  </article>
+}
+
+export default function Student(page:Page) {
+  const {home, me, route} = page, {tasks, overdue, timer, tests, date} = home
+  const [from, set] = useState(week(today())), [opened, open] = useState('')
+  const weekly = route === 'week', to = shift(from, 6)
+  const list = useQuery<Row[]>(weekly?'/students/' + me._id + '/tasks' + range(from, to):'')
+  const all:Row[] = [...tasks, ...overdue], next = all.find(t => !t.done)
+  const task = (t:Row) => <Task key={t._id} t={t} page={page} open={opened === t._id} toggle={() => open(opened === t._id?'':t._id)}/>
+  if (weekly) return <>
+    <div className="line">
+      <button onClick={() => set(shift(from, -7))}>هفتهٔ قبل</button>
+      <strong>{shortDate(from)} تا {shortDate(to)}</strong>
+      <button onClick={() => set(shift(from, 7))}>هفتهٔ بعد</button>
+    </div>
+    {!list?<Loading/>:daysOf(from).map(d => {
+      const rows = list.filter(t => t.date === d)
+      const selected = rows.find(t => t._id === opened)
+      return <section className={'day ' + (d === date?'current':'')} key={d}>
+        <h3>
+          {longDay(d)}
+          <small>{minutes(rows.reduce((n, t) => n + t.minutes, 0))} · {fa(rows.filter(t => t.done).length)} انجام شد</small>
+        </h3>
+        <div>
+          {rows.length?<div className="sheetCells" role="group" aria-label={longDay(d)}>
+            {rows.map(t => {
+              const title = page.items.find(i => i._id === t.lesson)?.title
+              const running = timer?.task === t._id
+              return <button
+                key={t._id}
+                title={title}
+                aria-expanded={opened === t._id}
+                aria-label={title + '، ' + (t.done?'انجام شد':running?'در حال مطالعه':'ناتمام')}
+                onClick={() => open(opened === t._id?'':t._id)}>
+                <Bubble full={t.done} partial={running}/>
+                <span>{title}</span>
+              </button>
+            })}
+          </div>:<a href="#chat">برنامه‌ای نداری · گفتگو با مشاور</a>}
+          {selected && task(selected)}
+        </div>
+      </section>
+    })}
+  </>
+  const current = all.find(t => t._id === timer?.task)
+  const title = (t:Row) => page.items.find(i => i._id === t.lesson)?.title
+  return <div className="columns">
+    <section>
+      <div className="line">
+        <h2>{longDay(date)}</h2>
+        <strong>{fa(tasks.filter((t:Row) => t.done).length)} از {fa(tasks.length)} انجام شده</strong>
       </div>
-      <Alert>{error}</Alert>
+      {tasks.map(task)}
+      {!tasks.length && <p>هنوز برنامه نداری. <a href="#chat">به مشاور پیام بده</a></p>}
+      {!!overdue.length && <><h2>از روزهای قبل</h2>{overdue.map(task)}</>}
     </section>
-  );
+    <aside>
+      <div className="dock">
+        {timer?<>
+          <strong>{current && title(current)}</strong>
+          <Timer
+            timer={timer}
+            end={() => {
+              open(timer.task);
+              requestAnimationFrame(() => document.querySelector('.detail')?.scrollIntoView({block: 'center'}))
+            }}/>
+        </>:next?<Action primary run={async() => {
+            await call('/timer/start', {task: next._id});
+            open(next._id)
+          }}>شروع مطالعه · {title(next)}
+        </Action>:<a href="#week">برنامهٔ هفته رو ببین</a>}
+      </div>
+      <h2>آزمون‌های باز</h2>
+      {tests.map((t:Row) => <a className="row" key={t._id} href={'#tests/' + t._id}>
+        {t.title}
+        <small>{t.startedAt?'ادامهٔ آزمون':fa(t.questionCount) + ' سؤال'}</small>
+      </a>)}
+      {!tests.length && <a href="#tests">نتایج قبلی رو ببین</a>}
+      <h2>گفتگو با مشاور</h2>
+      <a href="#chat">{home.unread?fa(home.unread) + ' پیام تازه':'فرستادن پیام'}</a>
+    </aside>
+  </div>
 }

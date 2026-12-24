@@ -109,7 +109,7 @@ export function createServer(origin: string, proxy = 0, limits = { login: 10, ad
       if (role !== 'public') {
         if (!auth) fail('UNAUTHENTICATED', 401);
         const u = auth.user;
-        if (u.forced && !['/me', '/password', '/logout'].includes(path)) fail('PASSWORD_CHANGE', 403);
+        if (u.forced && !(method === 'get' && path === '/me' || path === '/password' || path === '/logout')) fail('PASSWORD_CHANGE', 403);
         if (role !== 'self' && (u.status !== 'active' || (role === 'pair' || role === 'chat' ? u.role === 'admin' : u.role !== role))) fail('NOT_FOUND', 404);
       }
       const params = req.params;
