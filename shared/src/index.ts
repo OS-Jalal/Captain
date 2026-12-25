@@ -78,6 +78,8 @@ export const schemas = {
   duplicate: obj({ date, order: count }),
   remove: obj({ force: z.literal('true').optional() }),
   copy: obj({ from: saturday, to: saturday, key }).refine(v => v.from !== v.to),
+  shareWeek: obj({ student: id, from: saturday, students: z.array(id).min(1).max(50), key }),
+  shareTest: obj({ student: id, test: id, students: z.array(id).min(1).max(50), publish: z.boolean() }),
   manual: obj({ date, minutes: z.int().min(1).max(sessionMinutes), task: id.optional() }),
   timer: obj({ task: id.optional() }),
   exam: obj({

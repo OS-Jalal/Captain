@@ -1,7 +1,7 @@
 import type { Service } from './core.ts';
 import { deadline, today, score, validAnswers, canWithdraw, studentQuestions, type DTO } from '@captain/shared';
 import { Exam, trusted } from './models.ts';
-import { locked, need, fail, type Route } from './core.ts';
+import { locked, need, fail, studentFor, type Route } from './core.ts';
 import { itemKeys, references } from './curriculum.ts';
 type Test = InstanceType<typeof Exam>;
 
@@ -152,6 +152,31 @@ const correctKey: Service<'correction'> = async (c, d) => {
   return t.save();
 };
 
+const shareTest: Service<'shareTest'> = async ({ user }, { student: source, test, students, publish }) => {
+  const targets = [...new Set(students)].filter(id => id !== source);
+  return locked([source, ...targets].map(id => 'assignment:' + id), async () => {
+    for (const id of [source, ...targets]) await studentFor(user, id);
+    const t = need(await Exam.findOne({ _id: test, student: source }));
+    const { title, lesson, limit } = t;
+    const questions: DTO['exam']['questions'] = t.toObject().questions.map(({ prompt, options, correct, explanation }) => ({ prompt, options, correct, explanation: explanation ?? undefined }));
+    const due = t.due && t.due >= today() ? t.due : undefined;
+    let shared = 0;
+    for (const student of targets) {
+      const origin = t.origin ?? t._id;
+      if (await Exam.exists({ student, $or: [{ _id: origin }, { origin }] })) continue;
+      await locked(itemKeys(lesson), async () => {
+        await validate({ title, lesson, questions });
+        await Exam.create({
+          student, origin, title, lesson, limit, due, questions,
+          ...publish && { state: 'published', deadline: deadline(due), answers: questions.map(() => null) as unknown as number[] }
+        });
+      });
+      shared++;
+    }
+    return { shared, skipped: targets.length - shared };
+  });
+};
+
 function retryVersion(action: Service<'empty'>): Service<'empty'> {
   return async (c, data) => {
     for (let attempt = 0; ; attempt++) {
@@ -166,6 +191,7 @@ function retryVersion(action: Service<'empty'>): Service<'empty'> {
 
 export function exams(route: Route) {
   const root = '/students/:student/tests', one = root + '/:id';
+  route('post', '/share/test', 'consultant', 'shareTest', shareTest);
   route('get', root, 'pair', 'empty', listTests);
   route('get', one, 'pair', 'empty', detail);
   route('post', root, 'consultant', 'exam', createTest);

@@ -1,6 +1,6 @@
 import {lazy, Suspense, useEffect, useState, useRef} from 'react'
 import {call, demo, refresh, useQuery, type Row} from './api'
-import {Loading, Action, Bubble} from './ui'
+import {Loading, Action, Bubble, Icon, Logo} from './ui'
 import {fa, ROLE_NAMES} from './format'
 import {roles} from '@captain/shared'
 const account = lazy(() => import('./pages/Account')), student = lazy(() => import('./pages/Student')), consultant = lazy(() => import('./pages/Consultant')), admin = lazy(() => import('./pages/Admin'))
@@ -126,6 +126,18 @@ export function App() {
   }
   const ready = me !== undefined && (!active || home && items)
   return <>
+    {(active || me) && <header>
+      <a className="logo" href="#"><Logo/> کاپیتان</a>
+      {active && <nav aria-label="بخش‌ها">
+        {nav.map(k => <a key={k} aria-current={route === k?'page':undefined} href={'#' + (target && !['account', 'overview'].includes(k)?'s/' + a + '/':'') + k}>
+          <Icon name={k}/>
+          {names[k]}
+          {!!badges[k] && <sup>{fa(badges[k])}</sup>}
+        </a>)}
+      </nav>}
+      {me && <a href="#account" className="name">{me.name}</a>}
+    </header>}
+    <div className="page">
     {demo && <div className="demo">نسخهٔ نمایشی {me && <select aria-label="تغییر نقش" value={me.role} onChange={e => void switchTo(e.target.value)}>
         {roles.map(r => <option key={r} value={r}>{ROLE_NAMES[r]}</option>)}
       </select>}
@@ -137,16 +149,6 @@ export function App() {
         }}>بازنشانی
       </Action>
     </div>}
-    <header>
-      <a className="logo" href="#"><Bubble full/> کاپیتان</a>
-      {active && <nav aria-label="بخش‌ها">
-        {nav.map(k => <a key={k} aria-current={route === k?'page':undefined} href={'#' + (target && !['account', 'overview'].includes(k)?'s/' + a + '/':'') + k}>
-          {names[k]}
-          {!!badges[k] && <sup>{fa(badges[k])}</sup>}
-        </a>)}
-      </nav>}
-      {me && <a href="#account" className="name">{me.name}</a>}
-    </header>
     {problem && <div className="problem" role="alert">{problem}<button onClick={() => {
       show('');
       refresh()
@@ -164,5 +166,6 @@ export function App() {
           {...{me, home, items, student: target?.student || me, route, base: target?'#s/' + a + '/':'#', arg: nested?c:a, extra: nested?'':b}}/>}
       </Suspense>
     </main>
+    </div>
   </>
 }

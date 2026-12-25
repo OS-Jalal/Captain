@@ -101,3 +101,11 @@ export function progress(r: Range, tasks: {
 export function attention(last: number, overdue: number, scores: number[], now = Date.now()) {
   return [...(now - last >= 259200000 ? ['inactive'] : []), ...(overdue ? ['overdue'] : []), ...(scores[0] < scores[1] ? ['falling'] : [])];
 }
+
+/** Consecutive study days ending today, or yesterday while today is still open. */
+export function streak(dates: string[], date: string) {
+  const days = new Set(dates);
+  let day = days.has(date) ? date : shift(date, -1), n = 0;
+  for (; days.has(day); day = shift(day, -1)) n++;
+  return n;
+}

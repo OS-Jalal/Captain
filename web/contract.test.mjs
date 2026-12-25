@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {start, password} from '../server/test/helpers.ts'
 import {seed} from './src/demo/seed.ts'
 import {run} from './src/demo/backend.ts'
-import {today} from '@captain/shared'
+import {today, week} from '@captain/shared'
 
 function shape(x) {
   if (x === null) return null
@@ -71,8 +71,25 @@ async function scenarios(request) {
   await post(url + '/submit');
   await post(url + '/submit', {}, 409)
   await get(root + '/progress?from=' + today() + '&to=' + today())
+  await login('teacher')
+  await get('/overview')
+  const other = await post('/register/student', {name: 'سارا', username: 'pupil2', password, code: coach.code})
+  await post('/requests/' + other._id, {accept: true})
+  const saturday = week(today())
+  const share = {student: u._id, students: [other._id], key: 'k', from: saturday}
+  assert.equal((await post('/share/week', share)).tasks, 1)
+  assert.equal((await post('/share/week', share)).tasks, 1)
+  assert.equal((await get('/students/' + other._id + '/tasks?from=' + saturday + '&to=' + today())).length, 1)
+  await post('/share/week', {...share, students: [coach._id]}, 404)
+  const send = {student: u._id, test: test._id, students: [other._id], publish: true}
+  assert.equal((await post('/share/test', send)).shared, 1)
+  assert.equal((await post('/share/test', send)).skipped, 1)
+  await login('pupil')
+  assert.equal((await get('/today')).streak, 1)
+  await post('/share/test', send, 404)
   await login('admin')
-  assert.deepEqual(await get(usage), {children: 0, tasks: 1, tests: 1})
+  await get('/admin/stats')
+  assert.deepEqual(await get(usage), {children: 0, tasks: 2, tests: 2})
   return results
 }
 test('real and browser API agree on status, errors, visibility and shapes', async() => {

@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {roles, statuses, levels} from '@captain/shared'
 import {call, useQuery, type Page, type Row} from '../api'
 import {Form, Action, Copy, Loading} from '../ui'
-import {fa, faDigits, ROLE_NAMES, shortDate, clock} from '../format'
+import {fa, faDigits, minutes, ROLE_NAMES, shortDate, clock} from '../format'
 const words:Row = {
   ...ROLE_NAMES,
   rename: 'تغییر نام',
@@ -65,6 +65,7 @@ export default function Admin(p:Page) {
   const [filters, set] = useState<Row>({}), [page, move] = useState(1), [pass, show] = useState(''), [selected, select] = useState<string[]>([])
   const audit = p.route === 'audit', users = p.route === 'users'
   const data = useQuery(users || audit?'/admin/' + p.route + '?' + new URLSearchParams({...filters, page: String(page)}):'')
+  const stats = useQuery(users?'/admin/stats':'')
   const directory = useQuery<Row[]>(audit || selected.length?'admin-directory':'') || []
   const coaches = directory.filter(u=>u.status==='active' && !u.disabled && u.role==='consultant')
   const title = (id:string) => directory.find(u=>u._id===id)?.name || p.items.find(t=>t._id===id)?.title
@@ -77,6 +78,9 @@ export default function Admin(p:Page) {
   }
   return <>
     {users && <>
+      {stats && <dl className="stats">
+        {([['دانش‌آموز فعال', fa(stats.students)], ['مشاور فعال', fa(stats.consultants)], ['کار انجام‌شدهٔ هفته', fa(stats.done) + ' از ' + fa(stats.planned)], ['مطالعهٔ این هفته', minutes(stats.studyMinutes)]]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>}
       {p.home.users.map((u:Row) => <div key={u._id} className="row current">
         {u.name} · منتظر تأیید مشاور
         <Action primary run={() => call('/admin/users/' + u._id + '/approve', {})}>تأیید مشاور</Action>
