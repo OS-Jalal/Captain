@@ -214,6 +214,49 @@ function dispatch(db:DB, method:string, url:string, input?:Row):any {
     audit(a?'update':'create', result._id);
     return result
   }
+  if (path === '/admin/stats') {
+    const count = (role:string, status:string) => users.filter(a => a.role === role && a.status === status && (status === 'pending' || !a.disabled)).length
+    const inWeek = (t:Row) => week(t.date) === week(date)
+    return {
+      students: count('student', 'active'),
+      consultants: count('consultant', 'active'),
+      pending: count('consultant', 'pending'),
+      planned: tasks.filter(inWeek).length,
+      done: tasks.filter(t => inWeek(t) && t.done).length,
+      studyMinutes: study.filter(t => inWeek(t) && !t.running).reduce((n, t) => n + t.minutes, 0)
+    }
+  }
+  if (path.startsWith('/share/')) {
+    const targets = [...new Set<string>(d.students)].filter(x => x !== d.student)
+    for (const x of [d.student, ...targets]) need(users.some(s => s.role === 'student' && s.status === 'active' && s.consultant === u._id && s._id === x))
+    if (path === '/share/week') {
+      const key = 'share:' + d.key
+      let total = 0
+      for (const x of targets) {
+        let copy = db.copies.find(c => c.student === x && c.key === key)
+        if (copy && copy.from !== d.from) fail('COPY_KEY')
+        if (!copy) {
+          const rows = tasks.filter(t => t.student === d.student && week(t.date) === d.from)
+          copy = add(db.copies, {student: x, key, from: d.from, to: d.from, ids: rows.map(t => {
+            const {lesson, subtopic, note, questionCount, minutes} = t
+            return add(tasks, {student: x, date: t.date, order: t.order, lesson, subtopic, note, questionCount, minutes, done: false, recorded: false, correct: 0, wrong: 0})._id
+          })})
+        }
+        total += copy.ids.length
+      }
+      return {students: targets.length, tasks: total}
+    }
+    const t = need(tests.find(x => x._id === d.test && x.student === d.student))
+    const {title, lesson, limit, questions} = t, origin = t.origin ?? t._id
+    const due = t.due && t.due >= date?t.due:undefined
+    let shared = 0
+    for (const x of targets) {
+      if (tests.some(e => e.student === x && (e._id === origin || e.origin === origin))) continue
+      add(tests, {student: x, origin, title, lesson, limit, due, questions: structuredClone(questions), corrected: false, ...d.publish?{state: 'published', deadline: rules.deadline(due)?.toISOString(), answers: questions.map(() => null)}:{state: 'draft', answers: []}})
+      shared++
+    }
+    return {shared, skipped: targets.length - shared}
+  }
   const own = (t:Row) => t.student === student
   const work = tasks.filter(own).sort((a, b) => a.date.localeCompare(b.date) || a.order -  b.order || a._id.localeCompare(b._id))
   const exams = tests.filter(t => own(t) && (!self || t.state !== 'draft'))
@@ -326,6 +369,7 @@ function dispatch(db:DB, method:string, url:string, input?:Row):any {
   const overdue = (t:Row) => !t.done && inRange(rules.overdueRange(date))(t)
   if (path === '/today') return {
     date,
+    streak: rules.streak([...records.filter(t => t.minutes > 0).map(t => t.date), ...work.filter(t => t.done).map(t => t.date)], date),
     tasks: work.filter(t => t.date === date),
     overdue: work.filter(overdue),
     timer: timer || null,
@@ -345,6 +389,7 @@ function dispatch(db:DB, method:string, url:string, input?:Row):any {
         overdue: late,
         studyMinutes: study.filter(t => weekly(t) && !t.running).reduce((n, t) => n + t.minutes, 0),
         latest: scores[0] || null,
+        week: [...rows].sort((x, y) => x.date.localeCompare(y.date) || x.order - y.order || x._id.localeCompare(y._id)).map(({_id, date, done}) => ({_id, date, done})),
         unread: threads.find(t => t.student === a._id)?.unread || 0,
         reasons: rules.attention(Date.parse(a.lastActivity || a.createdAt), late, scores.map(s => s.plain))
       }

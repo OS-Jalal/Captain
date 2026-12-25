@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react'
 import {today, shift, type DTO} from '@captain/shared'
 import {call, refresh, useDraft, useQuery, report, range, type Page, type Row} from '../api'
-import {Action, Bubble, Form, Lesson, Num, Loading, duration, useTime} from '../ui'
+import {Action, Bubble, Form, Lesson, Num, Loading, Share, duration, useTime} from '../ui'
 import {fa, percent, shortDate, toLatin} from '../format'
 const question = () => ({prompt: '', options: ['', '', '', ''], correct: 0})
 const labels:Row = {draft: 'پیش‌نویس', published: 'باز', submitted: 'نتیجه'}
@@ -221,6 +221,10 @@ export default function Tests(p:Page) {
     {!data.length && <p>هنوز آزمونی نداری. <a href={base + 'chat'}>گفتگو</a></p>}
   </>
   const props = {p, url, t: data}
+  const send = (publish:boolean) => async(students:string[]) => {
+    const r = await call('/share/test', {student: student._id, test: data._id, students, publish})
+    return fa(r.shared) + ' نفر آزمون رو گرفتن' + (r.skipped?'، ' + fa(r.skipped) + ' نفر از قبل داشتن':'')
+  }
   return <>
     <a href={base + 'tests'}>همهٔ آزمون‌ها</a>
     <h2>{data.title}</h2>
@@ -231,5 +235,10 @@ export default function Tests(p:Page) {
       </p>
       <Action primary run={() => call(url + '/start', {})}>شروع آزمون</Action>
     </>}
+    {coach && <Share
+      title={data.state === 'draft'?'ساختن همین آزمون برای بقیه':'فرستادن همین آزمون برای بقیه'}
+      action={data.state === 'draft'?'ساخت پیش‌نویس برای انتخاب‌شده‌ها':'انتشار برای انتخاب‌شده‌ها'}
+      p={p}
+      send={send(data.state !== 'draft')}/>}
   </>
 }

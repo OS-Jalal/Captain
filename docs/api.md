@@ -112,10 +112,20 @@ Period is `{from,to,planned,done,plannedMinutes,doneMinutes,studyMinutes,daily,c
 | Method and path | Access | Input | Response |
 |---|---|---|---|
 | GET /students/:student/progress | Pair | from,to | {current:Period,previous:Period} for adjacent equal periods |
-| GET /today | Student | – | {date,tasks:Task[],overdue:Task[],timer:Study or null,tests:Test[],unread} |
+| GET /today | Student | – | {date,streak,tasks:Task[],overdue:Task[],timer:Study or null,tests:Test[],unread} |
 | GET /overview | Consultant | – | {pending:User[],students:Summary[]} |
 
-Today includes unfinished work from the preceding seven days in overdue and published tests in tests. Summary is `{student:User,planned,done,studyMinutes,overdue,latest:Score or null,unread,reasons:string[]}`. Planned, done and study minutes cover Saturday through Friday. Overdue counts unfinished tasks from the seven days before today, matching /today. Reasons are inactive after 72 hours without activity, overdue and falling when the latest plain score decreased. Read lastActivity on student.
+Today includes unfinished work from the preceding seven days in overdue and published tests in tests. Summary is `{student:User,planned,done,studyMinutes,overdue,latest:Score or null,unread,reasons:string[],week:{_id,date,done}[]}`. streak counts consecutive days with study time or a finished task, ending today or yesterday. Planned, done and study minutes cover Saturday through Friday. Overdue counts unfinished tasks from the seven days before today, matching /today. Reasons are inactive after 72 hours without activity, overdue and falling when the latest plain score decreased. Read lastActivity on student.
+
+## Sharing and numbers
+
+| Route | Access | Input | Result |
+| --- | --- | --- | --- |
+| POST /share/week | Consultant | {student,from,students:ID[],key} | {students,tasks} |
+| POST /share/test | Consultant | {student,test,students:ID[],publish} | {shared,skipped} |
+| GET /admin/stats | Admin | – | {students,consultants,pending,planned,done,studyMinutes} |
+
+from is a Saturday. Every student named must be the advisor's accepted student, or nothing is sent. A shared week keeps its dates and drops links to tests. Repeating a request with the same key adds nothing. A shared test is skipped for a student who already has it; publish false leaves a draft.
 
 ## Chat and socket events
 

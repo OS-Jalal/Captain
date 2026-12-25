@@ -4,16 +4,14 @@ import {range, useQuery, type Page, type Row} from '../api'
 import {Strip, Loading} from '../ui'
 import {fa, minutes, percent, shortDate} from '../format'
 
-function Chart({title, data}:{title:string, data:[string, number][]}) {
-  const max = Math.max(1, ...data.map(d => Math.abs(d[1]))), w = 320 / data.length
+function Chart({title, data, top}:{title:string, data:[string, number][], top?:number}) {
+  const max = top ?? Math.max(1, ...data.map(d => d[1]))
   return <>
     <h3>{title}</h3>
     {!data.length?<p>هنوز نتیجه‌ای ثبت نشده.</p>:<>
-      <svg viewBox="0 0 320 100" role="img" aria-label={title}>
-        {data.map(([d, n], i) => <rect key={i} x={320 - w * (i + .85)} width={w * .7} y={95 - 90 * n / max} height={Math.max(1, 90 * n / max)} fill="currentColor">
-          <title>{shortDate(d)} · {fa(n)}</title>
-        </rect>)}
-      </svg>
+      <div className="bars" role="img" aria-label={title}>
+        {data.map(([d, n], i) => <span key={i} title={shortDate(d) + ' · ' + fa(n)} style={{height: Math.max(0, 100 * n / max) + '%'}}/>)}
+      </div>
       <details>
         <summary>جزئیات به تفکیک روز</summary>
         {data.map(([d, n], i) => <p key={i}>{shortDate(d)} · {fa(n)}</p>)}
@@ -33,12 +31,17 @@ export default function Progress({student, items, me, base, home}:Page) {
     {!data?<Loading/>:<div className="columns">
       <section>
         <h2>مطالعهٔ روزانه به دقیقه</h2>
-        {[data.current, data.previous].map((r, i) => <div className="row" key={i}>
-          {i?'دورهٔ قبل':'این دوره'} · {minutes(r.studyMinutes)}
-          <span>{fa(r.done)} از {fa(r.planned)} کار</span>
-        </div>)}
+        <dl className="stats">
+          <div><dt>زمان مطالعه</dt><dd>{minutes(data.current.studyMinutes)}</dd></div>
+          <div><dt>کار انجام‌شده</dt><dd>{fa(data.current.done)} از {fa(data.current.planned)}</dd></div>
+          <div><dt>دقت تست‌ها</dt><dd>{data.current.accuracy === null?'ثبت نشده':percent(data.current.accuracy)}</dd></div>
+        </dl>
+        <div className="row">
+          دورهٔ قبل · {minutes(data.previous.studyMinutes)}
+          <span>{fa(data.previous.done)} از {fa(data.previous.planned)} کار</span>
+        </div>
         <Chart title="زمان مطالعه" data={Object.entries(data.current.daily)}/>
-        <Chart title="درصد آزمون‌ها بدون نمرهٔ منفی" data={data.current.scores.map((s:Row) => [s.date, s.score.plain])}/>
+        <Chart title="درصد آزمون‌ها بدون نمرهٔ منفی" data={data.current.scores.map((s:Row) => [s.date, s.score.plain])} top={100}/>
       </section>
       <aside>
         <h2>این هفته</h2>

@@ -147,3 +147,59 @@ export function Lesson({items, student, recent, value, set}:{items:Row[], studen
     </label>
   </>
 }
+
+const icons:Row = {
+  home: 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10',
+  week: 'M4 6h16v14H4zM4 10h16M9 3v5M15 3v5',
+  tests: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3',
+  progress: 'M4 20V11M10 20V5M16 20v-7M22 20H2',
+  chat: 'M4 5h16v11H9l-5 4z',
+  account: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c1-4 4-6 8-6s7 2 8 6',
+  overview: 'M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-4 3-6 6-6s6 2 6 6M16 11a3 3 0 100-6M17 14c3 0 4 3 4 6',
+  plan: 'M5 4h14v17H5zM8 9l2 2 4-4M8 16h8',
+  users: 'M9 11a3 3 0 100-6 3 3 0 000 6zM3 20c0-4 3-6 6-6s6 2 6 6M18 8v6M15 11h6',
+  curriculum: 'M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v14',
+  audit: 'M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z'
+}
+
+export const Icon = ({name}:{name:string}) => <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>
+
+export const Logo = () => <svg aria-hidden viewBox="0 0 32 32">
+  <path d="M17 2v18H5z" fill="var(--rose)"/><path d="M19 8v12h9z" fill="var(--warm)"/><path d="M2 23h28l-5 7H7z" fill="var(--accent)"/>
+</svg>
+
+/** One answer bubble per minute of the task (at most sixty), filled as study time passes. */
+export function Ring({minutes, ms}:{minutes:number, ms:number}) {
+  const count = Math.max(12, Math.min(60, minutes || 45))
+  const filled = minutes ? Math.floor(Math.min(1, ms / (minutes * 60000)) * count) : 0
+  return <svg viewBox="0 0 360 360" role="img" aria-label="پیشرفت زمان مطالعه">
+    {Array.from({length: count}, (_, i) => {
+      const turn = i / count * 360, r = turn * Math.PI / 180
+      const x = 180 + 164 * Math.sin(r), y = 180 - 164 * Math.cos(r)
+      return <ellipse key={i} className={i < filled?'on':''} cx={x} cy={y} rx={count > 45?7:10} ry="6" transform={`rotate(${turn} ${x} ${y})`}/>
+    })}
+  </svg>
+}
+
+/** Pick several of the advisor's other students and send them something. */
+export function Share({title, action, p, send}:{title:string, action:string, p:{home:any, student:Row}, send:(students:string[])=>Promise<string>}) {
+  const [picked, pick] = useState<string[]>([]), [message, show] = useState('')
+  const others:Row[] = p.home.students.map((s:Row) => s.student).filter((u:Row) => u._id !== p.student._id)
+  if (!others.length) return null
+  return <details className="share card">
+    <summary>{title}</summary>
+    <fieldset aria-label="دانش‌آموزهای گیرنده">
+      {others.map(u => <label key={u._id} className="line">
+        <input type="checkbox" checked={picked.includes(u._id)} onChange={e => {
+          show('')
+          pick(e.target.checked?[...picked, u._id]:picked.filter(x => x !== u._id))
+        }}/>{u.name}
+      </label>)}
+    </fieldset>
+    <Action primary disabled={!picked.length} run={async() => {
+      show(await send(picked))
+      pick([])
+    }}>{action}</Action>
+    <p role="status">{message}</p>
+  </details>
+}

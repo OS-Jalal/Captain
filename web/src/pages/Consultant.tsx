@@ -1,17 +1,16 @@
 import {useState} from 'react'
 import {week, today, shift} from '@captain/shared'
 import {call, range, useQuery, useDraft, uid, type Page, type Row} from '../api'
-import {Action, Bubble, Copy, Form, Lesson, Num, Strip, Loading, daysOf} from '../ui'
+import {Action, Bubble, Copy, Form, Lesson, Num, Strip, Loading, Share, daysOf} from '../ui'
 import {fa, minutes, percent, longDay, shortDate} from '../format'
 const reason:Row = {overdue: 'کار عقب‌افتاده', inactive: 'سه روزه نیومده', falling: 'افت نمره'}
 
 function Summary({s}:{s:Row}) {
-  const u = s.student, from = week(today())
-  const tasks = useQuery<Row[]>('/students/' + u._id + '/tasks' + range(from, shift(from, 6)))
+  const u = s.student
   const root = '#s/' + u._id + '/'
   return <div className="summary">
     <div><a href={root + 'plan'}>{u.name}</a><small>{s.reasons.map((r:string) => reason[r]).join('، ')}</small></div>
-    <Strip tasks={tasks || []}/>
+    <Strip tasks={s.week}/>
     <span>{minutes(s.studyMinutes)}<small>{s.latest?'آخرین نمره ' + percent(s.latest.plain):'بدون نمره'}</small></span>
     <div className="line"><a href={root + 'plan'}>برنامه</a><a href={root + 'chat'}>پیام {!!s.unread && fa(s.unread)}</a></div>
   </div>
@@ -184,5 +183,13 @@ export default function Consultant(p:Page) {
         </section>
       })}
     </div>}
+    {!!rows?.length && <Share
+      title="فرستادن برنامهٔ این هفته برای بقیه"
+      action="فرستادن برنامه"
+      p={p}
+      send={async students => {
+        const r = await call('/share/week', {student: p.student._id, from, students, key: uid()})
+        return fa(r.tasks) + ' کار برای ' + fa(r.students) + ' دانش‌آموز اضافه شد'
+      }}/>}
   </>
 }

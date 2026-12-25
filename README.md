@@ -17,13 +17,16 @@ The demo needs no account and no server: sample data lives in your own browser.
 
 ## What it does
 
-- **Students** see today's tasks and anything left over, study with a timer, record right and wrong
+- **Students** see today's tasks and anything left over, keep a study streak, study with a timer, record right and wrong
   answers, take timed tests, follow their progress and ask their advisor about a task.
-- **Advisors** plan real dates, copy a week, write multiple-choice tests that grade themselves, correct
+- **Advisors** plan real dates, copy a week, send a week or a test to several students at once, write multiple-choice tests that grade themselves, correct
   an answer key later, and see who needs attention. Students join with the advisor's code, and the
   advisor accepts them.
-- **Admins** approve advisors, move students between advisors, reset passwords, manage subjects and
+- **Admins** see the week's numbers, approve advisors, move students between advisors, reset passwords, manage subjects and
   read the audit log.
+
+The web app fits phones, tablets and laptops, follows the device's light or dark setting and can
+be installed to the home screen.
 
 Built with React, TypeScript and Vite in `web/`, Node.js, Express 5, MongoDB (Mongoose 9) and
 Socket.IO in `server/`, and rules shared by both in `shared/`.

@@ -85,10 +85,12 @@ const exam = new Schema({
   answers: [Number],
   saveOrder: Number,
   corrected: flag,
+  origin: String,
   score: Schema.Types.Mixed
 }, { optimisticConcurrency: true });
 exam.index({ state: 1, deadline: 1 });
 exam.index({ state: 1, due: 1 });
+exam.index({ student: 1, origin: 1 });
 export const Exam = model('Exam', exam);
 export const Chat = model('Chat', new Schema({ ...base, student, consultant: str, studentRead: num, consultantRead: num, seq: num }));
 const message = new Schema({

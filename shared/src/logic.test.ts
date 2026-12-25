@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deadline, today, week, shift, previous, schemas, score, validAnswers, progress, attention, password, safePassword, elapsed } from './index.ts';
+import { deadline, today, week, shift, previous, schemas, score, validAnswers, progress, attention, password, safePassword, elapsed, streak } from './index.ts';
 test('Tehran Friday midnight and leap day', () => {
   const friday = today(new Date('2026-01-02T20:29:59Z')), saturday = today(new Date('2026-01-02T20:30:00Z'));
   assert.equal(friday, '2026-01-02');
@@ -37,4 +37,10 @@ test('password byte limit and username', () => {
   assert.ok(!safePassword('Example123', 'example'));
   assert.ok(!schemas.consultant.safeParse({name: 'name', username: 'example', password: 'Example123'}).success);
   assert.ok(!password.safeParse('abcdefgh').success);
+});
+test('streak counts back from today, or from yesterday before any study', () => {
+  assert.equal(streak(['2026-01-01', '2026-01-02', '2025-12-30'], '2026-01-02'), 2);
+  assert.equal(streak(['2026-01-01', '2025-12-31'], '2026-01-02'), 2);
+  assert.equal(streak(['2025-12-31'], '2026-01-02'), 0);
+  assert.equal(streak([], '2026-01-02'), 0);
 });
